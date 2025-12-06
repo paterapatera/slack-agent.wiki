@@ -12,178 +12,215 @@ The following files were used as context for generating this wiki page:
 
 # セットアップとインストール
 
-依存関係のインストール、uvの使用方法、開発環境の準備、Slack App設定手順などのセットアップ詳細を説明します。
+このページでは、Slack Agentプロジェクトのセットアップとインストール手順を詳細に説明します。依存関係のインストール、uvの使用方法、開発環境の準備、Slack App設定手順などを含みます。
 
-関連ページ: [クイックスタートガイド](page-quick-start.md), [環境変数設定](page-environment-config.md)
+関連ページ: [クイックスタートガイド](page-quick-start)、[環境変数設定](page-environment-config)
 
 ## 前提条件
 
-プロジェクトを実行する前に、以下の前提条件を満たしている必要があります：
+プロジェクトを実行するには、以下の前提条件を満たす必要があります：
 
-- **Python 3.12以上**: Pythonの実行環境
-- **uv**: Pythonパッケージマネージャー
-- **Slack App作成済み**: Botユーザーが有効化されている
-- **Socket Mode有効化**: Slack AppでSocket Modeが有効化されている
+- Python 3.12以上がインストールされている
+- Slack Appが作成済みで、Botユーザーが有効化されている
+- Socket Modeが有効化されている
+- Bot Token Scopesが設定されている（`app_mentions:read`, `chat:write`, `reactions:write`）
 
-Sources: [README.md:5-10]()
+Sources: [/README.md:5-10]()
 
 ## 依存関係のインストール
 
-### uv sync
-
-プロジェクト直下で`uv sync`コマンドを実行して依存関係をインストールします。`.venv`が自動作成されます。
+プロジェクトの依存関係は`uv`を使用してインストールします。
 
 ```bash
+# プロジェクト直下で依存を同期（.venv が自動作成されます）
 uv sync
 ```
 
-Sources: [README.md:16-19]()
+このコマンドを実行すると、`.venv`ディレクトリが自動作成され、必要な依存関係がインストールされます。
 
-### 依存関係一覧
+Sources: [/README.md:12-19]()
 
-プロジェクトの依存関係は`pyproject.toml`で定義されています。
+### 主要な依存関係
 
-```10:18:pyproject.toml
-dependencies = [
-    "slack-bolt>=1.18.0,<2.0.0",
-    "python-dotenv>=1.0.0,<2.0.0",
-    "langchain-core>=1.0.3",
-    "langchain-openai>=1.0.2",
-    "langchain>=1.0.4",
-    "mcp[cli]>=1.20.0",
-    "langchain-mcp-adapters>=0.1.0",
-]
-```
+プロジェクトの主要な依存関係は以下の通りです：
 
-Sources: [pyproject.toml:10-18]()
+| パッケージ | バージョン | 用途 |
+|---------|---------|------|
+| slack-bolt | >=1.18.0,<2.0.0 | Slack統合フレームワーク |
+| langchain-core | >=1.0.3 | LangChainコア機能 |
+| langchain-openai | >=1.0.2 | OpenAI統合 |
+| langchain | >=1.0.4 | LangChain Agents API |
+| mcp[cli] | >=1.20.0 | Model Context Protocol |
+| langchain-mcp-adapters | >=0.1.0 | MCPツールのLangChain統合 |
 
-## 開発環境の準備
-
-### 開発用ツールの導入
-
-開発用ツールをdev依存に追加します。
-
-```bash
-uv add --dev ruff mypy
-```
-
-Sources: [README.md:133-140]()
+Sources: [/pyproject.toml:10-18]()
 
 ### 開発依存関係
 
-開発依存関係は`pyproject.toml`の`dependency-groups`で定義されています。
+開発環境では以下のツールが使用可能です：
 
-```49:55:pyproject.toml
-[dependency-groups]
-dev = [
-    "mypy>=1.18.2",
-    "pytest>=8.4.2",
-    "pytest-asyncio>=1.2.0",
-    "ruff>=0.14.3",
-]
-```
+| ツール | バージョン | 用途 |
+|------|---------|------|
+| mypy | >=1.18.2 | 型チェック |
+| pytest | >=8.4.2 | テストフレームワーク |
+| pytest-asyncio | >=1.2.0 | 非同期テストサポート |
+| ruff | >=0.14.3 | リンターとフォーマッター |
 
-Sources: [pyproject.toml:49-55]()
-
-## Slack App設定手順
-
-### 1. Slack APIで新規Appを作成
-
-Slack APIで新規Appを作成します。
-
-Sources: [README.md:38]()
-
-### 2. Botユーザーを有効化
-
-Slack Appの設定でBotユーザーを有効化します。
-
-Sources: [README.md:39]()
-
-### 3. OAuth & Permissionsでスコープを追加
-
-以下のスコープを追加します：
-- `app_mentions:read`
-- `chat:write`
-- `reactions:write`
-
-Sources: [README.md:40-43]()
-
-### 4. Socket Modeを有効化
-
-Socket Modeを有効化します。
-
-Sources: [README.md:44]()
-
-### 5. トークンの発行
-
-App Token（`xapp-...`）とBot Token（`xoxb-...`）を発行します。
-
-Sources: [README.md:45]()
-
-### 6. 環境変数に設定
-
-`.env`ファイルにトークンを設定します。
-
-```bash
-SLACK_BOT_TOKEN=xoxb-...
-SLACK_APP_TOKEN=xapp-...
-```
-
-Sources: [README.md:46-48]()
-
-### 7. ワークスペースにインストール
-
-スコープ追加後は再インストールが必要です。
-
-Sources: [README.md:49]()
+Sources: [/pyproject.toml:49-55]()
 
 ## 環境変数の設定
 
-### .envファイルの作成
-
-`.env.example`を`.env`にコピーし、必要な値を設定します。
+環境変数は`.env`ファイルに設定します。`.env.example`を`.env`にコピーし、必要な値を設定してください。
 
 ```bash
 cp .env.example .env
+# .env を編集して以下を設定
 ```
-
-Sources: [README.md:23-26]()
 
 ### 必須環境変数
 
-以下の環境変数を設定する必要があります：
+以下の環境変数は必須です：
 
-- `SLACK_BOT_TOKEN`: Botユーザートークン（`xoxb-`で始まる）
-- `SLACK_APP_TOKEN`: Appレベルトークン（`xapp-`で始まる、Socket Mode用）
-- `OPENAI_API_KEY`: OpenAI APIキー
-- `MCP_SEMCHE_PATH`: Semcheリポジトリのルートディレクトリ
+| 環境変数 | 説明 | 例 |
+|---------|------|-----|
+| `SLACK_BOT_TOKEN` | Botユーザートークン（xoxb-で始まる） | `xoxb-...` |
+| `SLACK_APP_TOKEN` | Appレベルトークン（xapp-で始まる、Socket Mode用） | `xapp-...` |
+| `OPENAI_API_KEY` | OpenAI APIキー | `sk-...` |
+| `MCP_SEMCHE_PATH` | Semcheリポジトリのルートディレクトリ | `/path/to/semche` |
 
-Sources: [README.md:28-33](), [config.py:19-20](), [config.py:46]()
+Sources: [/README.md:21-34](), [/src/slack_agent/config.py:14-33](), [/src/slack_agent/config.py:36-60](), [/src/slack_agent/agent.py:59-62]()
+
+### オプション環境変数
+
+以下の環境変数はオプションです：
+
+| 環境変数 | 説明 | デフォルト値 |
+|---------|------|------------|
+| `OPENAI_MODEL` | 使用するOpenAIモデル | `gpt-5-nano` |
+| `MCP_SEMCHE_TIMEOUT` | MCP接続・ツール取得のタイムアウト秒 | `10` |
+| `SEMCHE_CHROMA_DIR` | Semcheサーバプロセスへ引き渡すChroma DBディレクトリ | - |
+| `SLACK_HISTORY_LIMIT` | スレッド会話履歴の取得件数 | `10`（1〜50に正規化） |
+
+Sources: [/README.md:87-94](), [/src/slack_agent/config.py:48-49](), [/src/slack_agent/agent.py:64](), [/src/slack_agent/handlers/message.py:149-154]()
+
+## Slack App設定手順
+
+Slack Appの設定は以下の手順で行います：
+
+1. **Slack APIで新規Appを作成**
+2. **Botユーザーを有効化**
+3. **OAuth & Permissionsで以下のスコープを追加**
+   - `app_mentions:read`
+   - `chat:write`
+   - `reactions:write`
+4. **Socket Modeを有効化**
+5. **App Token（`xapp-...`）とBot Token（`xoxb-...`）を発行**
+6. **`.env`に下記を記載**
+   - `SLACK_BOT_TOKEN=xoxb-...`
+   - `SLACK_APP_TOKEN=xapp-...`
+7. **Appをワークスペースにインストール**（スコープ追加後は再インストール）
+
+Sources: [/README.md:36-49]()
+
+## 開発ツールの導入
+
+開発用ツールを導入するには、以下のコマンドを実行します：
+
+```bash
+# 開発用ツールを dev 依存に追加
+uv add --dev ruff mypy
+```
+
+### 開発ツールの実行
+
+開発ツールは以下のコマンドで実行できます：
+
+```bash
+# Lint（ruff）
+uv run ruff check . --fix
+
+# 型チェック（mypy）
+uv run mypy src
+```
+
+Sources: [/README.md:131-140]()
 
 ## プロジェクト構造
 
-プロジェクトの構造は以下の通りです：
+プロジェクトの主要なディレクトリ構造は以下の通りです：
 
 ```
 repo/slack-agent/
 ├── src/slack_agent/
-│   ├── bot.py              # Slack Boltアプリケーション、エントリポイント
-│   ├── agent.py            # エージェントグラフ生成、MCP統合
-│   ├── config.py           # 環境変数設定（Slack、OpenAI）
+│   ├── bot.py              # エントリポイントとSlack Bolt App構築
+│   ├── agent.py            # エージェントシステムとMCP統合
+│   ├── config.py           # 設定管理
+│   ├── text.py             # テキスト処理ユーティリティ
 │   ├── handlers/
-│   │   └── message.py      # app_mentionイベントハンドラー
-│   ├── mcp/
-│   │   └── semche.py       # Semche MCPクライアント
-│   └── text.py             # テキスト処理ユーティリティ
+│   │   └── message.py      # メッセージハンドラー
+│   └── mcp/
+│       └── semche.py       # Semche MCPクライアント
 ├── tests/                  # テストファイル
 ├── README.md               # プロジェクトドキュメント
-├── pyproject.toml          # プロジェクト設定、依存関係
-└── .env.example            # 環境変数テンプレート
+└── pyproject.toml          # プロジェクト設定と依存関係
 ```
 
-Sources: [README.md](), [pyproject.toml]()
+Sources: [/README.md](), [/pyproject.toml]()
+
+## 実行方法
+
+プロジェクトの実行は、`uv`を使用して以下のコマンドで行います：
+
+```bash
+# プロジェクト環境でコマンド実行
+uv run slack-agent
+# もしくは
+uv run -m slack_agent.bot
+```
+
+エントリポイントは`slack_agent.bot:main`です。
+
+Sources: [/README.md:51-60](), [/pyproject.toml:20-21](), [/src/slack_agent/bot.py:21-34]()
+
+## 動作確認
+
+プロジェクトが正常に起動したことを確認するには、以下の手順を実行します：
+
+1. SlackワークスペースでBotにメンションを送信
+2. Botが:eyes:リアクションを付与することを確認（処理中であることを示す）
+3. スレッド内でBotの応答が返ってくることを確認
+
+Sources: [/src/slack_agent/handlers/message.py:113-137](), [/src/slack_agent/handlers/message.py:138-188]()
+
+## トラブルシューティング
+
+### 環境変数エラー
+
+環境変数が設定されていない場合、以下のエラーが発生します：
+
+- `SLACK_BOT_TOKEN が設定されていません`
+- `SLACK_APP_TOKEN が設定されていません`
+- `OPENAI_API_KEY が設定されていません`
+- `MCP_SEMCHE_PATH が未設定`
+
+これらのエラーが発生した場合は、`.env`ファイルを確認し、必要な環境変数が設定されていることを確認してください。
+
+Sources: [/src/slack_agent/config.py:28-31](), [/src/slack_agent/config.py:57-58](), [/src/slack_agent/agent.py:61-62]()
+
+### MCP接続エラー
+
+MCP接続に失敗した場合、以下のエラーが発生する可能性があります：
+
+- `MCP_SEMCHE_PATH はディレクトリを指定してください`
+- `MCP サーバースクリプトが見つかりません`
+- `langchain_mcp_adapters が未導入のため MCP ツールの自動ロードに失敗しました`
+- `MCP ツールの自動ロードに失敗しました`
+
+これらのエラーが発生した場合は、`MCP_SEMCHE_PATH`が正しいディレクトリを指していること、および`src/semche/mcp_server.py`が存在することを確認してください。
+
+Sources: [/src/slack_agent/agent.py:72-79](), [/src/slack_agent/agent.py:53-57](), [/src/slack_agent/agent.py:204-208]()
 
 ## まとめ
 
-Slack Agentのセットアップは、`uv sync`で依存関係をインストールし、`.env`ファイルに環境変数を設定し、Slack Appで必要なスコープとSocket Modeを有効化することで完了します。開発環境の準備には、開発用ツール（ruff、mypy）をdev依存に追加します。
+Slack Agentプロジェクトのセットアップとインストールは、`uv sync`で依存関係をインストールし、`.env`ファイルに必要な環境変数を設定し、Slack Appを設定することで完了します。開発ツールの導入により、コードの品質管理とテストが可能になります。プロジェクトの実行は`uv run slack-agent`コマンドで行い、動作確認はSlackワークスペースでBotにメンションを送信することで行います。
 

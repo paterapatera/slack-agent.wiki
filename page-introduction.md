@@ -12,124 +12,136 @@ The following files were used as context for generating this wiki page:
 
 # プロジェクト概要
 
-Slack Agentは、LangChainのエージェント（OpenAI gpt-5-nano）を使用してSlackメンションに応答するSlack Botスケルトンです。Botがメンションされたとき、エージェントが応答を生成し、スレッドに返信します。MCP（Model Context Protocol）経由でSemche検索ツールを自動ロードして利用する機能も備えています。
+Slack Agentは、Slack Botスケルトンプロジェクトです。Botがメンションされたときに、LangChainのエージェント（OpenAI gpt-5-nano）を使用して応答を生成し、スレッドに返信します。MCP（Model Context Protocol）経由でSemche検索ツールを自動ロードし、社内情報やコードベースに関する質問に対して検索機能を活用できます。
 
-関連ページ: [クイックスタートガイド](page-quick-start.md), [アーキテクチャ概要](page-architecture-overview.md)
+このプロジェクトは、Slack Boltフレームワークを使用してSlack統合を実現し、Socket Modeで動作します。エージェントシステムはLangChain Agents APIを基盤とし、非同期処理と永続的なMCPセッション管理を備えています。
 
-## プロジェクトの目的
+関連ページ: [クイックスタートガイド](page-quick-start)、[アーキテクチャ概要](page-architecture-overview)
 
-このプロジェクトは、Slackワークスペース内でAIエージェントを活用した対話型アシスタントを提供することを目的としています。主な用途は以下の通りです：
+## プロジェクトの目的と主要機能
 
-- Slackメンションに対する自動応答
-- 社内業務情報（要件/仕様/コード/ドキュメント）の検索と回答
-- スレッド内での会話履歴を活用した文脈理解
-- MCP経由でのSemche検索ツールの自動統合
+Slack Agentプロジェクトは、Slackワークスペース内でAIエージェントを活用した対話型ボットを提供することを目的としています。主要な機能は以下の通りです：
 
-Sources: [README.md:1-3]()
+- **Slack統合**: Slack Boltを使用したメンションイベントの処理とスレッド返信
+- **AIエージェント**: LangChain Agents APIとOpenAI gpt-5-nanoモデルによる応答生成
+- **MCP統合**: Model Context Protocol経由でのSemche検索ツール自動ロード
+- **会話履歴管理**: スレッド内の会話履歴を取得し、エージェントに文脈として提供
+- **リアクション機能**: 処理中であることを示す:eyes:リアクションの自動付与
 
-## 主要機能
-
-### Slack統合機能
-
-- **メンションイベント処理**: `app_mention`イベントを受信して自動応答
-- **スレッド返信**: メンションされたメッセージのスレッド内で返信
-- **リアクション機能**: 処理中であることを示す`:eyes:`リアクションの自動付与
-- **Socket Mode**: Slack BoltのSocket Modeを使用したリアルタイム通信
-
-Sources: [README.md:70-81](), [bot.py:12-18]()
-
-### エージェントシステム
-
-- **LangChain Agents API**: LangChainのAgents APIを使用したエージェントグラフ生成
-- **OpenAI統合**: gpt-5-nanoモデルを使用した応答生成
-- **システムプロンプト**: 簡潔な返信とツール利用ポリシーを含むカスタムプロンプト
-- **会話履歴管理**: スレッド内の会話履歴を取得してエージェントに文脈として渡す
-
-Sources: [agent.py:222-257](), [agent.py:260-298]()
-
-### MCP統合とSemche検索
-
-- **自動ツールロード**: MCP経由でSemcheの検索・リストなどのツール群を自動ロード
-- **永続セッション**: プロセス存続期間中、MCPセッションを維持
-- **ツール利用ポリシー**: 社内業務情報に関する質問では検索ツールの利用を推奨
-
-Sources: [README.md:83-128](), [agent.py:166-214]()
+Sources: [/README.md:1-3](), [/src/slack_agent/bot.py:12-18]()
 
 ## 技術スタック
 
-### コアライブラリ
+### コア依存関係
 
-| ライブラリ | バージョン | 用途 |
-|----------|----------|------|
-| slack-bolt | >=1.18.0,<2.0.0 | Slack API統合、Socket Mode |
+プロジェクトの主要な依存関係は以下の通りです：
+
+| パッケージ | バージョン | 用途 |
+|---------|---------|------|
+| slack-bolt | >=1.18.0,<2.0.0 | Slack統合フレームワーク |
 | langchain-core | >=1.0.3 | LangChainコア機能 |
 | langchain-openai | >=1.0.2 | OpenAI統合 |
-| langchain | >=1.0.4 | Agents API |
+| langchain | >=1.0.4 | LangChain Agents API |
 | mcp[cli] | >=1.20.0 | Model Context Protocol |
 | langchain-mcp-adapters | >=0.1.0 | MCPツールのLangChain統合 |
 
-Sources: [pyproject.toml:10-18]()
+Sources: [/pyproject.toml:10-18]()
 
 ### 開発ツール
 
+開発環境では以下のツールが使用可能です：
+
 | ツール | 用途 |
-|--------|------|
-| ruff | Lintとフォーマット |
+|------|------|
+| ruff | リンターとフォーマッター |
 | mypy | 型チェック |
-| pytest | テスト実行 |
+| pytest | テストフレームワーク |
 
-Sources: [pyproject.toml:49-55]()
+Sources: [/pyproject.toml:49-55](), [/README.md:131-160]()
 
-### 実行環境
+### Python要件
 
-- **Python**: 3.12以上
-- **パッケージ管理**: uv
-- **依存管理**: pyproject.toml（uv形式）
+プロジェクトはPython 3.12以上を必要とします。
 
-Sources: [README.md:7](), [pyproject.toml:9]()
+Sources: [/pyproject.toml:9]()
+
+## システムアーキテクチャ概要
+
+Slack Agentのアーキテクチャは、以下の主要コンポーネントで構成されています：
+
+```mermaid
+graph TD
+    A[Slack Workspace] -->|app_mention event| B[Slack Bolt App]
+    B -->|register handler| C[Message Handler]
+    C -->|fetch history| D[Slack API]
+    C -->|invoke agent| E[Agent System]
+    E -->|load tools| F[MCP Connection Manager]
+    F -->|stdio connection| G[Semche MCP Server]
+    E -->|LLM call| H[OpenAI API]
+    E -->|generate response| C
+    C -->|thread reply| A
+```
+
+Sources: [/src/slack_agent/bot.py:12-18](), [/src/slack_agent/handlers/message.py:97-110](), [/src/slack_agent/agent.py:26-144]()
+
+### 主要コンポーネント
+
+1. **Slack Bolt App** (`bot.py`): Slack統合のエントリポイント
+2. **Message Handler** (`handlers/message.py`): メンションイベントの処理と会話履歴の取得
+3. **Agent System** (`agent.py`): LangChain Agents APIを使用したエージェントグラフの生成と実行
+4. **MCP Connection Manager** (`agent.py`): 永続的なMCPセッションの管理
+5. **Configuration** (`config.py`): 環境変数からの設定読み込み
+
+Sources: [/src/slack_agent/bot.py:12-18](), [/src/slack_agent/agent.py:26-144](), [/src/slack_agent/config.py:9-61]()
 
 ## プロジェクト構造
+
+プロジェクトの主要なディレクトリ構造は以下の通りです：
 
 ```
 repo/slack-agent/
 ├── src/slack_agent/
-│   ├── bot.py              # Slack Boltアプリケーション、エントリポイント
-│   ├── agent.py            # エージェントグラフ生成、MCP統合
-│   ├── config.py           # 環境変数設定（Slack、OpenAI）
+│   ├── bot.py              # エントリポイントとSlack Bolt App構築
+│   ├── agent.py            # エージェントシステムとMCP統合
+│   ├── config.py           # 設定管理
+│   ├── text.py             # テキスト処理ユーティリティ
 │   ├── handlers/
-│   │   └── message.py      # app_mentionイベントハンドラー
-│   ├── mcp/
-│   │   └── semche.py       # Semche MCPクライアント
-│   └── text.py             # テキスト処理ユーティリティ
+│   │   └── message.py      # メッセージハンドラー
+│   └── mcp/
+│       └── semche.py       # Semche MCPクライアント
 ├── tests/                  # テストファイル
 ├── README.md               # プロジェクトドキュメント
-├── pyproject.toml          # プロジェクト設定、依存関係
-└── .env.example            # 環境変数テンプレート
+└── pyproject.toml          # プロジェクト設定と依存関係
 ```
 
-Sources: [README.md](), [pyproject.toml]()
+Sources: [/README.md](), [/pyproject.toml]()
 
-## 主要コンポーネント
+## 実行方法
 
-### Slack Bot (`bot.py`)
+プロジェクトの実行は、`uv`を使用して以下のコマンドで行います：
 
-Slack Boltアプリケーションを構築し、Socket Modeで起動するエントリポイントです。メッセージハンドラーを登録し、アプリケーションを実行します。
+```bash
+uv run slack-agent
+# もしくは
+uv run -m slack_agent.bot
+```
 
-Sources: [bot.py:12-33]()
+エントリポイントは`slack_agent.bot:main`です。
 
-### エージェントシステム (`agent.py`)
+Sources: [/README.md:51-60](), [/pyproject.toml:20-21](), [/src/slack_agent/bot.py:21-34]()
 
-LangChain Agents APIを使用してエージェントグラフを生成し、MCP経由でSemcheツールを自動ロードします。MCPConnectionManagerクラスで永続セッションを管理します。
+## 前提条件
 
-Sources: [agent.py:26-164](), [agent.py:222-257]()
+プロジェクトを実行するには、以下の前提条件を満たす必要があります：
 
-### 設定管理 (`config.py`)
+- Python 3.12+
+- Slack Appの作成（Botユーザー有効）
+- Socket Modeの有効化
+- Bot Token Scopes: `app_mentions:read`, `chat:write`, `reactions:write`
 
-環境変数からSlackとOpenAIの設定を読み込むためのデータクラスを提供します。
-
-Sources: [config.py:9-60]()
+Sources: [/README.md:5-10]()
 
 ## まとめ
 
-Slack Agentは、LangChainエージェントとMCP統合を活用したSlack Botスケルトンです。主要な機能として、Slackメンションへの自動応答、MCP経由のSemche検索ツール統合、スレッド内での会話履歴管理が挙げられます。技術スタックは、slack-bolt、LangChain、OpenAI、MCPを中心に構成されており、Python 3.12以上とuvパッケージマネージャーを使用します。
+Slack Agentは、Slackワークスペース内でAIエージェントを活用した対話型ボットを提供するプロジェクトです。LangChain Agents APIとOpenAI gpt-5-nanoモデルを使用して応答を生成し、MCP経由でSemche検索ツールを自動ロードすることで、社内情報やコードベースに関する質問に対して検索機能を活用できます。Slack Boltフレームワークを使用したSlack統合、Socket Modeでの動作、非同期処理と永続的なMCPセッション管理を備えた堅牢なシステムアーキテクチャを実現しています。
 

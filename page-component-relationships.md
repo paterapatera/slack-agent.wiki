@@ -12,45 +12,38 @@ The following files were used as context for generating this wiki page:
 
 # コンポーネント関係図
 
-Slack Agentシステムは、Slack Bot、Agent、MCP接続、メッセージハンドラーなどのコンポーネント間で相互作用します。このページでは、各コンポーネント間の関係と相互作用を図解します。
+Slack Agentシステムは、複数のコンポーネントが相互に作用して動作します。このページでは、Slack Bot、Agent、MCP接続、メッセージハンドラーなどのコンポーネント間の関係と相互作用を図解します。
 
-関連ページ: [アーキテクチャ概要](page-architecture-overview.md), [データフロー](page-data-flow.md)
+関連ページ: [アーキテクチャ概要](page-architecture-overview)、[データフロー](page-data-flow)
 
-## コンポーネント概要
+## コンポーネント階層構造
 
-Slack Agentシステムは以下の主要コンポーネントで構成されています：
-
-- **Slack Bot**: Slack Boltアプリケーション、エントリポイント
-- **Message Handler**: `app_mention`イベント処理、スレッド履歴取得
-- **Agent System**: LangChain Agents API、エージェントグラフ生成
-- **MCP Connection Manager**: MCPセッション管理、ツールロード
-- **Config**: 環境変数設定管理
-
-## コンポーネント関係図
+システムのコンポーネント階層構造は以下の通りです：
 
 ```mermaid
 graph TD
-    A[Slack Bot] -->|builds| B[Slack Bolt App]
-    B -->|registers| C[Message Handler]
-    C -->|uses| D[Text Utils]
-    C -->|invokes| E[Agent System]
-    E -->|uses| F[MCP Connection Manager]
-    F -->|loads| G[MCP Tools]
-    E -->|uses| H[OpenAI LLM]
-    E -->|uses| I[Config]
-    C -->|uses| I
-    A -->|uses| I
+    A[Slack Bolt App] -->|uses| B[SlackSettings]
+    A -->|registers| C[Message Handler]
+    C -->|uses| D[Text Utilities]
+    C -->|calls| E[Agent System]
+    E -->|uses| F[OpenAISettings]
+    E -->|manages| G[MCP Connection Manager]
+    G -->|connects to| H[Semche MCP Server]
+    E -->|creates| I[Agent Graph]
+    I -->|uses| J[ChatOpenAI]
+    I -->|uses| K[LangChain Tools]
+    K -->|loaded from| G
 ```
 
-Sources: [bot.py:12-18](), [handlers/message.py:97-110](), [agent.py:26-164]()
+Sources: [/src/slack_agent/bot.py:12-18](), [/src/slack_agent/handlers/message.py:97-110](), [/src/slack_agent/agent.py:26-144](), [/src/slack_agent/agent.py:222-257]()
 
-## 詳細なコンポーネント関係
+## コンポーネント間の相互作用
 
-### Slack BotとMessage Handler
+### Slack Bolt AppとMessage Handler
 
-Slack Botは`build_app()`関数でSlack Boltアプリケーションを構築し、`message.register()`関数でメッセージハンドラーを登録します。
+Slack Bolt Appは、`build_app()`関数でアプリケーションを構築し、メッセージハンドラーを登録します。
 
-```12:18:src/slack_agent/bot.py
+```12:18:repo/slack-agent/src/slack_agent/bot.py
 def build_app() -> App:
     """Slack Bolt アプリケーションを構築して返します。"""
     settings = SlackSettings.from_env()
@@ -60,13 +53,66 @@ def build_app() -> App:
     return app
 ```
 
-Sources: [bot.py:12-18]()
+Message Handlerは、`register()`関数で`app_mention`イベントのハンドラーを登録します。
+
+```97:110:repo/slack-agent/src/slack_agent/handlers/message.py
+def register(app: App) -> None:
+    def fetch_thread_history(channel: str, thread_ts: str, limit: int = 10) -> list[dict[str, Any]]:
+        """指定スレッドの履歴をSlack APIで取得し、直近limit件のみ返す。失敗時は空リスト。"""
+        try:
+            response = app.client.conversations_replies(channel=channel, ts=thread_ts, limit=limit)
+            msgs: list[Any] = response.get("messages", [])  # mypy: arbitrary JSON-like
+            # 型安全にキャスト（mypy用）。Slack SDKは任意型を返すため保守的にフィルタ
+            messages: list[dict[str, Any]] = [m for m in msgs if isinstance(m, dict)]
+            # スレッドの時系列順で直近limit件のみ返す
+            return messages[-limit:] if len(messages) > limit else messages
+        except Exception as e:
+            logger.warning(f"Failed to fetch thread history: {e}")
+            return []
+    """`app_mention` イベントのハンドラーを登録します。"""
+    logger = logging.getLogger("slack_agent.handlers.message")
+```
+
+Sources: [/src/slack_agent/bot.py:12-18](), [/src/slack_agent/handlers/message.py:97-110]()
 
 ### Message HandlerとAgent System
 
-Message Handlerは`handle_app_mention()`関数で`app_mention`イベントを処理し、`invoke_agent()`関数を呼び出してエージェントに質問を投げます。
+Message Handlerは、`invoke_agent()`関数を呼び出してエージェントに質問を投げ、応答を取得します。
 
-```171:179:src/slack_agent/handlers/message.py
+```138:188:repo/slack-agent/src/slack_agent/handlers/message.py
+    @app.event("app_mention")
+    def handle_app_mention(event: Mapping[str, Any], say: Say) -> None:
+        # event は Slack から送られてくる生のイベントペイロード
+        text: str = event.get("text", "")
+        cleaned = clean_mention_text(text)
+        # スレッド返信にする: 返信先の thread_ts は既存の thread_ts または元メッセージの ts
+        thread_ts = event.get("thread_ts") or event.get("ts")
+        channel = event.get("channel")
+        # スレッド履歴を取得
+        history: list[dict[str, Any]] = []
+        if channel and thread_ts:
+            # 環境変数で取得件数を調整（デフォルト10）
+            raw_limit = os.getenv("SLACK_HISTORY_LIMIT", "10")
+            try:
+                limit = max(1, min(50, int(raw_limit)))
+            except Exception:
+                limit = 10
+            history = fetch_thread_history(channel, thread_ts, limit=limit)
+            # 直近イベント（現在のメッセージ）が含まれている場合は除外して二重投入を防ぐ
+            current_ts = event.get("ts")
+            if current_ts:
+                history = [m for m in history if m.get("ts") != current_ts]
+        logger.info("Fetched thread history: %d messages", len(history))
+        logger.info(
+            "app_mention received: text=%r cleaned=%r thread_ts=%r",
+            text,
+            cleaned,
+            thread_ts,
+        )
+
+        # 応答生成前に :eyes: リアクションを追加して「処理中」であることを可視化
+        _try_add_eyes_reaction(app, event)
+
         try:
             # エージェントに質問を投げて応答を取得（永続ループ上で実行）
             # 履歴も渡す（今後の拡張で利用）。ただし古いシグネチャ互換のためフォールバックあり。
@@ -76,15 +122,24 @@ Message Handlerは`handle_app_mention()`関数で`app_mention`イベントを処
                 # 旧版のinvoke_agent(question: str)のみのモック等に対応
                 answer = _run_in_background(invoke_agent(cleaned))
             logger.info("Agent answer: %r", answer)
+
+            # 応答をスレッドに返信
+            say(answer, thread_ts=thread_ts)
+
+        except Exception as e:
+            # エラーハンドリング: ユーザーフレンドリーなメッセージを返信
+            error_message = f"申し訳ありません。エラーが発生しました: {e}"
+            logger.error("Error invoking agent: %s", e, exc_info=True)
+            say(error_message, thread_ts=thread_ts)
 ```
 
-Sources: [handlers/message.py:171-179]()
+Sources: [/src/slack_agent/handlers/message.py:138-188]()
 
 ### Agent SystemとMCP Connection Manager
 
-Agent Systemは`get_agent_graph()`関数でエージェントグラフを生成する際、`load_mcp_tools_once()`関数を呼び出してMCPツールをロードします。`load_mcp_tools_once()`関数は`MCPConnectionManager`を使用してMCPセッションを管理します。
+Agent Systemは、`load_mcp_tools_once()`関数を呼び出してMCPツールを自動ロードします。この関数は、`MCPConnectionManager`を使用して永続セッションを管理します。
 
-```166:214:src/slack_agent/agent.py
+```166:214:repo/slack-agent/src/slack_agent/agent.py
 async def load_mcp_tools_once() -> list[Any]:
     """MCP セッションから LangChain Tool 群を一度だけ自動ロードして返す。
 
@@ -136,30 +191,13 @@ async def load_mcp_tools_once() -> list[Any]:
         return _cached_tools
 ```
 
-Sources: [agent.py:166-214]()
+Sources: [/src/slack_agent/agent.py:166-214]()
 
-### MCP Connection Manager
+### MCP Connection ManagerとSemche MCP Server
 
-`MCPConnectionManager`クラスは、永続MCPセッションをプロセス内で1回だけ開始・保持するシングルトンです。`ensure_started()`メソッドでセッションを開始し、`close()`メソッドでセッションをクローズします。
+MCP Connection Managerは、`ensure_started()`関数でSemche MCP Serverへの接続を確立します。
 
-```26:142:src/slack_agent/agent.py
-class MCPConnectionManager:
-    """永続 MCP セッションをプロセス内で 1 回だけ開始・保持するシングルトン。
-
-    - stdio_client と ClientSession を手動で __aenter__ し、__aexit__ はプロセス終了時に実行。
-    - LangChain 用の工具（tools）は初回に取得してキャッシュ。
-    - 既存のモジュールレベルキャッシュ（_cached_tools）との互換を維持するため、
-      load_mcp_tools_once() 側で _cached_tools をセットする。
-    """
-
-    def __init__(self) -> None:
-        self._lock = asyncio.Lock()
-        self._started: bool = False
-        self._stdio_cm: Any | None = None
-        self._session_cm: Any | None = None
-        self._session: ClientSession | None = None
-        self._tools: list[Any] | None = None
-
+```43:103:repo/slack-agent/src/slack_agent/agent.py
     async def ensure_started(self) -> None:
         if self._started:
             return
@@ -221,92 +259,65 @@ class MCPConnectionManager:
                 await self._safe_close()
                 self._started = False
                 raise
-
-    async def _safe_close(self) -> None:
-        try:
-            if self._session_cm is not None:
-                await self._session_cm.__aexit__(None, None, None)
-        except Exception:  # noqa: BLE001
-            pass
-        finally:
-            self._session_cm = None
-            self._session = None
-
-        try:
-            if self._stdio_cm is not None:
-                await self._stdio_cm.__aexit__(None, None, None)
-        except Exception:  # noqa: BLE001
-            pass
-        finally:
-            self._stdio_cm = None
-
-    async def close(self) -> None:
-        await self._safe_close()
-        self._tools = None
-        self._started = False
-        # モジュールキャッシュもクリアして再初期化を許可
-        global _cached_tools
-        _cached_tools = None
-
-    @property
-    def session(self) -> ClientSession | None:
-        return self._session
-
-    def set_tools(self, tools: list[Any]) -> None:
-        self._tools = tools
-
-    def get_tools(self) -> list[Any]:
-        if self._tools is None:
-            raise RuntimeError("MCP ツールが初期化されていません")
-        return self._tools
 ```
 
-Sources: [agent.py:26-142]()
+Sources: [/src/slack_agent/agent.py:43-103]()
 
-### Configと各コンポーネント
+## コンポーネント間のデータフロー
 
-`SlackSettings`と`OpenAISettings`クラスは、環境変数から設定を読み込み、各コンポーネントで使用されます。
-
-| コンポーネント | 使用する設定 |
-|--------------|------------|
-| Slack Bot | `SlackSettings` (bot_token, app_token) |
-| Agent System | `OpenAISettings` (api_key, model) |
-| MCP Connection Manager | 環境変数 (MCP_SEMCHE_PATH, MCP_SEMCHE_TIMEOUT, SEMCHE_CHROMA_DIR) |
-
-Sources: [config.py:9-60](), [bot.py:14](), [agent.py:236]()
-
-## シーケンス図
-
-メッセージ処理時のコンポーネント間の相互作用をシーケンス図で示します。
+コンポーネント間のデータフローをシーケンス図で示します：
 
 ```mermaid
 sequenceDiagram
-    participant S as Slack Workspace
-    participant B as Slack Bot
-    participant M as Message Handler
-    participant A as Agent System
+    participant Slack as Slack Workspace
+    participant Bolt as Slack Bolt App
+    participant Handler as Message Handler
+    participant Agent as Agent System
     participant MCP as MCP Connection Manager
-    participant O as OpenAI API
+    participant Semche as Semche MCP Server
+    participant OpenAI as OpenAI API
 
-    S->>B: app_mention event
-    B->>M: handle_app_mention()
-    M->>M: fetch_thread_history()
-    M->>M: _try_add_eyes_reaction()
-    M->>A: invoke_agent(question, history)
-    A->>MCP: load_mcp_tools_once()
-    MCP->>MCP: ensure_started()
-    MCP-->>A: tools
-    A->>A: get_agent_graph()
-    A->>O: generate response
-    O-->>A: answer
-    A-->>M: answer
-    M->>B: say(answer, thread_ts)
-    B->>S: thread reply
+    Slack->>Bolt: app_mention event
+    Bolt->>Handler: handle_app_mention
+    Handler->>Slack: fetch_thread_history
+    Slack-->>Handler: thread history
+    Handler->>Handler: clean_mention_text
+    Handler->>Handler: _try_add_eyes_reaction
+    Handler->>Agent: invoke_agent(question, history)
+    Agent->>Agent: get_agent_graph
+    Agent->>MCP: load_mcp_tools_once
+    alt MCP session not started
+        MCP->>Semche: ensure_started
+        Semche-->>MCP: session initialized
+    end
+    MCP->>Semche: load_mcp_tools
+    Semche-->>MCP: tools list
+    MCP-->>Agent: LangChain tools
+    Agent->>Agent: create_agent(model, tools, prompt)
+    Agent->>OpenAI: LLM call
+    OpenAI-->>Agent: response
+    Agent-->>Handler: answer
+    Handler->>Slack: say(answer, thread_ts)
 ```
 
-Sources: [handlers/message.py:138-188](), [agent.py:260-298]()
+Sources: [/src/slack_agent/handlers/message.py:138-188](), [/src/slack_agent/agent.py:260-298](), [/src/slack_agent/agent.py:166-214]()
+
+## コンポーネントの責任範囲
+
+各コンポーネントの責任範囲は以下の通りです：
+
+| コンポーネント | 責任範囲 |
+|------------|---------|
+| Slack Bolt App | Slack統合のエントリポイント、アプリケーション構築 |
+| Message Handler | メンションイベントの処理、会話履歴の取得、応答の返信 |
+| Agent System | エージェントグラフの生成と実行、応答生成 |
+| MCP Connection Manager | 永続MCPセッションの管理、ツールの自動ロード |
+| Text Utilities | メンションテキストのクリーニング |
+| Configuration | 環境変数からの設定読み込み |
+
+Sources: [/src/slack_agent/bot.py:12-18](), [/src/slack_agent/handlers/message.py:97-188](), [/src/slack_agent/agent.py:26-298](), [/src/slack_agent/text.py:12-20](), [/src/slack_agent/config.py:9-61]()
 
 ## まとめ
 
-Slack Agentシステムは、Slack Bot、Message Handler、Agent System、MCP Connection Manager、Configの各コンポーネントで構成されています。Slack BotがMessage Handlerを登録し、Message HandlerがAgent Systemを呼び出します。Agent SystemはMCP Connection Managerを使用してMCPツールをロードし、OpenAI APIと連携して応答を生成します。各コンポーネントはConfigから設定を読み込み、環境変数を通じて設定を共有します。
+Slack Agentシステムは、複数のコンポーネントが相互に作用して動作します。Slack Bolt Appがメッセージハンドラーを登録し、Message Handlerがエージェントシステムを呼び出し、Agent SystemがMCP Connection Managerを使用してツールを自動ロードし、エージェントグラフを生成して応答を生成します。各コンポーネントは明確な責任範囲を持ち、疎結合な設計により拡張性と保守性を実現しています。
 

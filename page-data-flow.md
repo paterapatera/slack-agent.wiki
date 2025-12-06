@@ -12,49 +12,42 @@ The following files were used as context for generating this wiki page:
 
 # データフロー
 
-Slackメッセージ受信からエージェント応答生成、返信までのデータフローと処理ステップを説明します。
+Slack Agentシステムでは、Slackメッセージ受信からエージェント応答生成、返信までのデータフローが複数のステップで処理されます。このページでは、各処理ステップとデータの流れを詳細に説明します。
 
-関連ページ: [アーキテクチャ概要](page-architecture-overview.md), [メッセージ処理フロー](page-message-handling.md)
+関連ページ: [アーキテクチャ概要](page-architecture-overview)、[メッセージ処理フロー](page-message-handling)
 
 ## データフロー概要
 
-Slack Agentのデータフローは、以下の主要ステップで構成されています：
-
-1. **メッセージ受信**: Slackから`app_mention`イベントを受信
-2. **テキスト処理**: メンション部分を除去してテキストをクリーニング
-3. **スレッド履歴取得**: スレッド内の会話履歴を取得
-4. **リアクション付与**: 処理中であることを示す`:eyes:`リアクションを付与
-5. **エージェント呼び出し**: エージェントに質問と履歴を渡して応答を生成
-6. **返信送信**: 生成された応答をスレッドに返信
-
-## データフロー図
+システムのデータフローは以下のステップで構成されます：
 
 ```mermaid
 graph TD
-    A[Slack app_mention event] -->|event payload| B[Message Handler]
-    B -->|extract text| C[clean_mention_text]
-    C -->|cleaned text| D[fetch_thread_history]
-    D -->|history messages| E[_try_add_eyes_reaction]
-    E -->|reaction added| F[_run_in_background]
-    F -->|invoke_agent| G[Agent System]
-    G -->|load tools| H[MCP Tools]
-    H -->|search| I[Semche MCP Server]
-    G -->|generate| J[OpenAI API]
-    J -->|response| G
-    G -->|answer| F
-    F -->|answer| B
-    B -->|say| K[Slack Thread Reply]
+    A[Slack Workspace] -->|1. app_mention event| B[Message Handler]
+    B -->|2. fetch_thread_history| C[Slack API]
+    C -->|3. thread history| B
+    B -->|4. clean_mention_text| D[Text Utilities]
+    D -->|5. cleaned text| B
+    B -->|6. _try_add_eyes_reaction| A
+    B -->|7. invoke_agent| E[Agent System]
+    E -->|8. get_agent_graph| F[Agent Graph]
+    F -->|9. load_mcp_tools_once| G[MCP Connection Manager]
+    G -->|10. tools| F
+    F -->|11. LLM call| H[OpenAI API]
+    H -->|12. response| F
+    F -->|13. answer| E
+    E -->|14. answer| B
+    B -->|15. say| A
 ```
 
-Sources: [handlers/message.py:138-188](), [agent.py:260-298]()
+Sources: [/src/slack_agent/handlers/message.py:138-188](), [/src/slack_agent/agent.py:260-298]()
 
-## 詳細な処理ステップ
+## 詳細なデータフロー
 
-### 1. メッセージ受信とテキスト処理
+### ステップ1: イベント受信
 
-`app_mention`イベントを受信し、メンション部分を除去してテキストをクリーニングします。
+Slackワークスペースから`app_mention`イベントが受信されます。イベントには、メッセージテキスト、チャンネルID、タイムスタンプ、スレッドタイムスタンプなどの情報が含まれます。
 
-```138:143:src/slack_agent/handlers/message.py
+```138:145:repo/slack-agent/src/slack_agent/handlers/message.py
     @app.event("app_mention")
     def handle_app_mention(event: Mapping[str, Any], say: Say) -> None:
         # event は Slack から送られてくる生のイベントペイロード
@@ -62,30 +55,31 @@ Sources: [handlers/message.py:138-188](), [agent.py:260-298]()
         cleaned = clean_mention_text(text)
         # スレッド返信にする: 返信先の thread_ts は既存の thread_ts または元メッセージの ts
         thread_ts = event.get("thread_ts") or event.get("ts")
-```
-
-`clean_mention_text()`関数は、先頭のメンション（`<@U...>`）を取り除き、前後の空白を除去します。
-
-```12:21:src/slack_agent/text.py
-def clean_mention_text(text: str) -> str:
-    """メンション（先頭の <@U...>）を取り除き、前後の空白を除去した文字列を返します。
-
-    - 入力テキストが空、またはメンション以外何も残らない場合は "(no message)" を返します。
-    - 先頭にメンションがない場合はそのままトリミングのみ行います。
-    """
-    # 先頭のメンション（<@U...>）とその前後の空白のみを除去し、内部の空白は保持する
-    cleaned = _LEADING_MENTION_RE.sub("", text, count=1).strip()
-    return cleaned if cleaned else DEFAULT_EMPTY_MESSAGE
-```
-
-Sources: [handlers/message.py:138-143](), [text.py:12-21]()
-
-### 2. スレッド履歴取得
-
-スレッド内の会話履歴を取得し、現在のメッセージを除外します。
-
-```144:160:src/slack_agent/handlers/message.py
         channel = event.get("channel")
+```
+
+Sources: [/src/slack_agent/handlers/message.py:138-145]()
+
+### ステップ2-3: 会話履歴の取得
+
+スレッド内の会話履歴を取得します。`fetch_thread_history()`関数がSlack APIを呼び出し、直近のメッセージを取得します。
+
+```98:109:repo/slack-agent/src/slack_agent/handlers/message.py
+    def fetch_thread_history(channel: str, thread_ts: str, limit: int = 10) -> list[dict[str, Any]]:
+        """指定スレッドの履歴をSlack APIで取得し、直近limit件のみ返す。失敗時は空リスト。"""
+        try:
+            response = app.client.conversations_replies(channel=channel, ts=thread_ts, limit=limit)
+            msgs: list[Any] = response.get("messages", [])  # mypy: arbitrary JSON-like
+            # 型安全にキャスト（mypy用）。Slack SDKは任意型を返すため保守的にフィルタ
+            messages: list[dict[str, Any]] = [m for m in msgs if isinstance(m, dict)]
+            # スレッドの時系列順で直近limit件のみ返す
+            return messages[-limit:] if len(messages) > limit else messages
+        except Exception as e:
+            logger.warning(f"Failed to fetch thread history: {e}")
+            return []
+```
+
+```146:160:repo/slack-agent/src/slack_agent/handlers/message.py
         # スレッド履歴を取得
         history: list[dict[str, Any]] = []
         if channel and thread_ts:
@@ -103,37 +97,31 @@ Sources: [handlers/message.py:138-143](), [text.py:12-21]()
         logger.info("Fetched thread history: %d messages", len(history))
 ```
 
-`fetch_thread_history()`関数は、Slack APIの`conversations.replies`を使用してスレッド履歴を取得します。
+Sources: [/src/slack_agent/handlers/message.py:98-109](), [/src/slack_agent/handlers/message.py:146-160]()
 
-```98:109:src/slack_agent/handlers/message.py
-    def fetch_thread_history(channel: str, thread_ts: str, limit: int = 10) -> list[dict[str, Any]]:
-        """指定スレッドの履歴をSlack APIで取得し、直近limit件のみ返す。失敗時は空リスト。"""
-        try:
-            response = app.client.conversations_replies(channel=channel, ts=thread_ts, limit=limit)
-            msgs: list[Any] = response.get("messages", [])  # mypy: arbitrary JSON-like
-            # 型安全にキャスト（mypy用）。Slack SDKは任意型を返すため保守的にフィルタ
-            messages: list[dict[str, Any]] = [m for m in msgs if isinstance(m, dict)]
-            # スレッドの時系列順で直近limit件のみ返す
-            return messages[-limit:] if len(messages) > limit else messages
-        except Exception as e:
-            logger.warning(f"Failed to fetch thread history: {e}")
-            return []
+### ステップ4-5: メンションテキストのクリーニング
+
+メッセージテキストからメンション（`<@U...>`）を除去し、クリーニングされたテキストを取得します。
+
+```12:20:repo/slack-agent/src/slack_agent/text.py
+def clean_mention_text(text: str) -> str:
+    """メンション（先頭の <@U...>）を取り除き、前後の空白を除去した文字列を返します。
+
+    - 入力テキストが空、またはメンション以外何も残らない場合は "(no message)" を返します。
+    - 先頭にメンションがない場合はそのままトリミングのみ行います。
+    """
+    # 先頭のメンション（<@U...>）とその前後の空白のみを除去し、内部の空白は保持する
+    cleaned = _LEADING_MENTION_RE.sub("", text, count=1).strip()
+    return cleaned if cleaned else DEFAULT_EMPTY_MESSAGE
 ```
 
-Sources: [handlers/message.py:144-160](), [handlers/message.py:98-109]()
+Sources: [/src/slack_agent/text.py:12-20](), [/src/slack_agent/handlers/message.py:142]()
 
-### 3. リアクション付与
+### ステップ6: リアクションの付与
 
-応答生成前に`:eyes:`リアクションを付与して、処理中であることを可視化します。
+応答生成前に:eyes:リアクションを付与して、処理中であることを可視化します。
 
-```168:169:src/slack_agent/handlers/message.py
-        # 応答生成前に :eyes: リアクションを追加して「処理中」であることを可視化
-        _try_add_eyes_reaction(app, event)
-```
-
-`_try_add_eyes_reaction()`関数は、リアクション付与が失敗しても処理を継続します。
-
-```113:137:src/slack_agent/handlers/message.py
+```113:137:repo/slack-agent/src/slack_agent/handlers/message.py
     def _try_add_eyes_reaction(app: App, event: Mapping[str, Any]) -> None:
         """対象メッセージに :eyes: リアクションを付与（失敗しても処理は継続）。"""
         channel = event.get("channel")
@@ -160,13 +148,18 @@ Sources: [handlers/message.py:144-160](), [handlers/message.py:98-109]()
             logger.warning("Unexpected error adding reaction: %s", e)
 ```
 
-Sources: [handlers/message.py:168-169](), [handlers/message.py:113-137]()
+```168:169:repo/slack-agent/src/slack_agent/handlers/message.py
+        # 応答生成前に :eyes: リアクションを追加して「処理中」であることを可視化
+        _try_add_eyes_reaction(app, event)
+```
 
-### 4. エージェント呼び出し
+Sources: [/src/slack_agent/handlers/message.py:113-137](), [/src/slack_agent/handlers/message.py:168-169]()
 
-背景イベントループ上でエージェントを呼び出し、応答を生成します。
+### ステップ7-14: エージェント実行と応答生成
 
-```171:179:src/slack_agent/handlers/message.py
+エージェントシステムに質問を投げ、応答を生成します。この処理は、永続イベントループ上で非同期に実行されます。
+
+```171:179:repo/slack-agent/src/slack_agent/handlers/message.py
         try:
             # エージェントに質問を投げて応答を取得（永続ループ上で実行）
             # 履歴も渡す（今後の拡張で利用）。ただし古いシグネチャ互換のためフォールバックあり。
@@ -178,25 +171,7 @@ Sources: [handlers/message.py:168-169](), [handlers/message.py:113-137]()
             logger.info("Agent answer: %r", answer)
 ```
 
-`_run_in_background()`関数は、永続イベントループでコルーチンを同期的に実行します。
-
-```88:94:src/slack_agent/handlers/message.py
-def _run_in_background(coro: Coroutine[Any, Any, T]) -> T:  # noqa: UP047 - 単純な汎用同期ヘルパ
-    """永続イベントループでコルーチンを同期的に実行して結果を返す。"""
-    if _bg_loop is None:
-        _start_background_loop()
-    assert _bg_loop is not None  # for type checker
-    fut: Future[T] = asyncio.run_coroutine_threadsafe(coro, _bg_loop)
-    return fut.result()
-```
-
-Sources: [handlers/message.py:171-179](), [handlers/message.py:88-94]()
-
-### 5. エージェント内部のデータフロー
-
-`invoke_agent()`関数は、スレッド履歴をLangChainメッセージ形式に変換し、エージェントグラフに渡します。
-
-```260:298:src/slack_agent/agent.py
+```260:298:repo/slack-agent/src/slack_agent/agent.py
 async def invoke_agent(question: str, history: list[dict[str, Any]] | None = None) -> str:
     """Agents API 経由で質問を投げ、最終出力文字列を返します。
 
@@ -238,13 +213,13 @@ async def invoke_agent(question: str, history: list[dict[str, Any]] | None = Non
         raise
 ```
 
-Sources: [agent.py:260-298]()
+Sources: [/src/slack_agent/handlers/message.py:171-179](), [/src/slack_agent/agent.py:260-298]()
 
-### 6. 返信送信
+### ステップ15: 応答の返信
 
-生成された応答をスレッドに返信します。
+生成された応答をスレッド内に返信します。
 
-```181:188:src/slack_agent/handlers/message.py
+```181:188:repo/slack-agent/src/slack_agent/handlers/message.py
             # 応答をスレッドに返信
             say(answer, thread_ts=thread_ts)
 
@@ -255,56 +230,95 @@ Sources: [agent.py:260-298]()
             say(error_message, thread_ts=thread_ts)
 ```
 
-Sources: [handlers/message.py:181-188]()
+Sources: [/src/slack_agent/handlers/message.py:181-188]()
 
 ## シーケンス図
 
-データフローの詳細なシーケンス図を示します。
+データフローのシーケンス図は以下の通りです：
 
 ```mermaid
 sequenceDiagram
-    participant S as Slack
-    participant M as Message Handler
-    participant T as Text Utils
-    participant A as Agent System
-    participant MCP as MCP Manager
-    participant O as OpenAI
+    participant Slack as Slack Workspace
+    participant Handler as Message Handler
+    participant TextUtil as Text Utilities
+    participant Agent as Agent System
+    participant Graph as Agent Graph
+    participant MCP as MCP Connection Manager
+    participant OpenAI as OpenAI API
 
-    S->>M: app_mention event
-    M->>T: clean_mention_text(text)
-    T-->>M: cleaned text
-    M->>M: fetch_thread_history()
-    M->>S: conversations.replies()
-    S-->>M: history messages
-    M->>S: reactions_add(:eyes:)
-    M->>A: invoke_agent(cleaned, history)
-    A->>A: get_agent_graph()
-    A->>MCP: load_mcp_tools_once()
-    MCP-->>A: tools
-    A->>A: convert history to LC messages
-    A->>O: generate response
-    O-->>A: answer
-    A-->>M: answer
-    M->>S: say(answer, thread_ts)
-    S-->>S: thread reply
+    Slack->>Handler: app_mention event
+    Handler->>Slack: conversations_replies
+    Slack-->>Handler: thread history
+    Handler->>TextUtil: clean_mention_text
+    TextUtil-->>Handler: cleaned text
+    Handler->>Slack: reactions_add(:eyes:)
+    Handler->>Agent: invoke_agent(question, history)
+    Agent->>Graph: get_agent_graph
+    Graph->>MCP: load_mcp_tools_once
+    MCP-->>Graph: tools
+    Graph->>OpenAI: LLM call with messages
+    OpenAI-->>Graph: AI response
+    Graph-->>Agent: answer
+    Agent-->>Handler: answer
+    Handler->>Slack: say(answer, thread_ts)
 ```
 
-Sources: [handlers/message.py:138-188](), [agent.py:260-298]()
+Sources: [/src/slack_agent/handlers/message.py:138-188](), [/src/slack_agent/agent.py:260-298]()
 
-## データ変換
+## 会話履歴の処理
 
-### SlackメッセージからLangChainメッセージへの変換
+会話履歴は、LangChainのメッセージ形式に変換されてエージェントに渡されます。変換処理は以下の通りです：
 
-スレッド履歴のSlackメッセージをLangChainメッセージ形式に変換します。
+1. **履歴の取得**: Slack APIからスレッド履歴を取得
+2. **重複除外**: 現在のメッセージと同一`ts`の履歴要素を除外
+3. **メンション整形**: 履歴内の各メッセージからメンションを除去
+4. **ロール判定**: `bot_id`があれば`assistant`、なければ`user`として扱う
+5. **メッセージ構築**: LangChainのメッセージ形式に変換
 
-| Slackメッセージ | LangChainメッセージ |
-|----------------|-------------------|
-| `{"text": "...", "bot_id": "B123"}` | `{"role": "assistant", "content": "..."}` |
-| `{"text": "...", "bot_id": null}` | `{"role": "user", "content": "..."}` |
+```270:282:repo/slack-agent/src/slack_agent/agent.py
+        # Slack履歴をLangChainのmessagesへ粗くマッピング
+        lc_messages: list[dict[str, str]] = []
+        if history:
+            for msg in history:
+                raw = str(msg.get("text", "")).strip()
+                text = clean_mention_text(raw) if raw else ""
+                if not text:
+                    continue
+                # bot_idがあればassistant扱い、なければuser扱い（簡易規則）
+                role = "assistant" if msg.get("bot_id") else "user"
+                lc_messages.append({"role": role, "content": text})
 
-Sources: [agent.py:272-279]()
+        # 最後に今回の質問を追加（ユーザーメッセージ）
+        lc_messages.append({"role": "user", "content": question})
+```
+
+Sources: [/src/slack_agent/agent.py:270-282]()
+
+## エラーハンドリング
+
+データフローの各ステップでエラーが発生した場合の処理は以下の通りです：
+
+- **会話履歴取得失敗**: 警告ログを出力し、履歴なしで応答を継続
+- **リアクション付与失敗**: エラーをログに記録するが、処理は継続
+- **エージェント実行失敗**: エラーメッセージをユーザーに返信
+
+```107:109:repo/slack-agent/src/slack_agent/handlers/message.py
+        except Exception as e:
+            logger.warning(f"Failed to fetch thread history: {e}")
+            return []
+```
+
+```184:188:repo/slack-agent/src/slack_agent/handlers/message.py
+        except Exception as e:
+            # エラーハンドリング: ユーザーフレンドリーなメッセージを返信
+            error_message = f"申し訳ありません。エラーが発生しました: {e}"
+            logger.error("Error invoking agent: %s", e, exc_info=True)
+            say(error_message, thread_ts=thread_ts)
+```
+
+Sources: [/src/slack_agent/handlers/message.py:107-109](), [/src/slack_agent/handlers/message.py:184-188]()
 
 ## まとめ
 
-Slack Agentのデータフローは、メッセージ受信、テキスト処理、スレッド履歴取得、リアクション付与、エージェント呼び出し、返信送信のステップで構成されています。エージェント内部では、スレッド履歴をLangChainメッセージ形式に変換し、MCPツールとOpenAI APIを活用して応答を生成します。背景イベントループを使用することで、MCPセッションを維持しながら非同期処理を実行します。
+Slack Agentシステムのデータフローは、Slackメッセージ受信からエージェント応答生成、返信までの複数のステップで構成されています。各ステップでは、イベント受信、会話履歴取得、テキストクリーニング、リアクション付与、エージェント実行、応答返信が順次実行されます。会話履歴はLangChainのメッセージ形式に変換され、エージェントに文脈として提供されます。エラーハンドリングにより、部分的な失敗でも処理を継続できるようになっています。
 

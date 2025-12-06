@@ -6,23 +6,21 @@ The following files were used as context for generating this wiki page:
 - [/src/slack_agent/agent.py](/src/slack_agent/agent.py)
 - [/src/slack_agent/config.py](/src/slack_agent/config.py)
 - [/src/slack_agent/handlers/message.py](/src/slack_agent/handlers/message.py)
-- [/README.md](/README.md)
+- [/src/slack_agent/bot.py](/src/slack_agent/bot.py)
 - [/src/slack_agent/text.py](/src/slack_agent/text.py)
 </details>
 
 # エージェントグラフ生成
 
-LangChain Agents APIでのエージェントグラフ生成、ツールロード、LLM設定、キャッシュメカニズムの詳細を説明します。
+エージェントグラフは、LangChain Agents APIを使用して生成されます。MCPツールは自動ロードされ、OpenAI設定とシステムプロンプトが適用されます。このページでは、エージェントグラフ生成の詳細を説明します。
 
-関連ページ: [エージェントシステム](page-agent-system.md), [MCP接続管理](page-mcp-connection.md)
+関連ページ: [エージェントシステム](page-agent-system)、[MCP接続管理](page-mcp-connection)
 
-## エージェントグラフ生成
+## エージェントグラフの生成
 
-### get_agent_graph関数
+エージェントグラフは、`get_agent_graph()`関数で生成されます。この関数は、非同期で一度だけ実行され、キャッシュされます。
 
-`get_agent_graph()`関数は、LangChain Agents APIでcompiled agent graphを生成します（非同期・一度だけ）。
-
-```222:257:src/slack_agent/agent.py
+```222:257:repo/slack-agent/src/slack_agent/agent.py
 async def get_agent_graph() -> Any:
     """LangChain Agents API で compiled agent graph を生成（非同期・一度だけ）。
 
@@ -61,76 +59,126 @@ async def get_agent_graph() -> Any:
         return _agent_graph
 ```
 
-Sources: [agent.py:222-257]()
+Sources: [/src/slack_agent/agent.py:222-257]()
+
+## 生成フロー
+
+エージェントグラフの生成フローは以下の通りです：
+
+```mermaid
+sequenceDiagram
+    participant Caller as Caller
+    participant Function as get_agent_graph
+    participant Config as OpenAISettings
+    participant LLM as ChatOpenAI
+    participant MCP as load_mcp_tools_once
+    participant LangChain as create_agent
+
+    Caller->>Function: get_agent_graph()
+    alt Already cached
+        Function-->>Caller: return cached graph
+    else Not cached
+        Function->>Config: from_env()
+        Config-->>Function: settings
+        Function->>LLM: ChatOpenAI(model, api_key, temperature)
+        LLM-->>Function: llm
+        Function->>MCP: load_mcp_tools_once()
+        MCP-->>Function: tools
+        Function->>LangChain: create_agent(llm, tools, prompt)
+        LangChain-->>Function: graph
+        Function->>Function: cache graph
+        Function-->>Caller: return graph
+    end
+```
+
+Sources: [/src/slack_agent/agent.py:222-257]()
 
 ## ツールロード
 
-### load_mcp_tools_once関数
+MCPツールは、`load_mcp_tools_once()`関数で自動ロードされます。この関数は、プロセス中1回のみ接続・取得し、後続はキャッシュを返します。
 
-MCPツールは`load_mcp_tools_once()`関数で自動ロードされます（失敗時はエラー）。
+```166:214:repo/slack-agent/src/slack_agent/agent.py
+async def load_mcp_tools_once() -> list[Any]:
+    """MCP セッションから LangChain Tool 群を一度だけ自動ロードして返す。
 
-```252:252:src/slack_agent/agent.py
-        tools = await load_mcp_tools_once()
+    要件:
+      - langchain_mcp_adapters が必須。未導入/失敗時は RuntimeError。
+      - ツール0件や初期化失敗時も RuntimeError。
+    キャッシュ:
+      - プロセス中 1 回のみ接続・取得し、後続はキャッシュを返す。
+    """
+    global _cached_tools
+    if _cached_tools is not None:
+        return _cached_tools
+
+    async with _tools_lock:
+        if _cached_tools is not None:
+            return _cached_tools
+
+        # 永続セッションが未開始であれば開始
+        await _mcp_manager.ensure_started()
+
+        try:
+            from langchain_mcp_adapters.tools import load_mcp_tools
+        except Exception as e:  # noqa: BLE001
+            logger.error("langchain_mcp_adapters が見つかりません: %s", e)
+            raise RuntimeError(
+                "langchain_mcp_adapters が未導入のため MCP ツールの自動ロードに失敗しました"
+            ) from e
+
+        session = _mcp_manager.session
+        if session is None:
+            raise RuntimeError("MCP セッションが初期化されていません")
+
+        timeout = int(os.getenv("MCP_SEMCHE_TIMEOUT", 10))
+        safe_timeout = max(1, timeout)
+
+        try:
+            tools = await asyncio.wait_for(load_mcp_tools(session), timeout=safe_timeout)
+        except Exception as e:  # noqa: BLE001
+            logger.error("MCP ツールの自動ロード中に失敗しました: %s", e, exc_info=True)
+            raise RuntimeError("MCP ツールの自動ロードに失敗しました") from e
+
+        if not tools:
+            raise RuntimeError("MCP から取得できるツールが 0 件でした")
+
+        tool_list = list(tools)
+        _mcp_manager.set_tools(tool_list)
+        _cached_tools = tool_list
+        logger.info("MCP ツールを %d 件ロードしました", len(_cached_tools))
+        return _cached_tools
 ```
 
-Sources: [agent.py:252]()
+Sources: [/src/slack_agent/agent.py:166-214]()
 
 ## LLM設定
 
-### ChatOpenAI
+LLM設定は、`ChatOpenAI`クラスを使用して実装されます。モデル名とAPIキーは`OpenAISettings`から取得されます。
 
-`ChatOpenAI`クラスを使用してOpenAI APIと統合します。モデル、APIキー、温度パラメータを設定します。
-
-```236:239:src/slack_agent/agent.py
+```236:239:repo/slack-agent/src/slack_agent/agent.py
         settings = OpenAISettings.from_env()
         llm = ChatOpenAI(
             model=settings.model, api_key=SecretStr(settings.api_key), temperature=0.7
         )
 ```
 
-Sources: [agent.py:236-239]()
+Sources: [/src/slack_agent/agent.py:236-239]()
 
-### OpenAISettings
+### LLM設定パラメータ
 
-`OpenAISettings`クラスは、環境変数からOpenAIの設定を読み込みます。
+| パラメータ | 値 | 説明 |
+|----------|-----|------|
+| `model` | `gpt-5-nano`（デフォルト） | 使用するOpenAIモデル |
+| `api_key` | 環境変数から取得 | OpenAI APIキー |
+| `temperature` | `0.7` | 生成のランダム性を制御 |
 
-```36:60:src/slack_agent/config.py
-@dataclass(frozen=True)
-class OpenAISettings:
-    api_key: str
-    model: str
-
-    @staticmethod
-    def from_env() -> OpenAISettings:
-        """環境変数から設定値を読み込みます。
-
-        必須の環境変数:
-        - OPENAI_API_KEY: OpenAI API キー
-
-        オプションの環境変数:
-        - OPENAI_MODEL: 使用するモデル（デフォルト: gpt-5-nano）
-        """
-        # .env が存在する場合は読み込む
-        load_dotenv()
-
-        api_key = os.getenv("OPENAI_API_KEY")
-        model = os.getenv("OPENAI_MODEL", "gpt-5-nano")
-
-        if not api_key:
-            raise RuntimeError("OPENAI_API_KEY が設定されていません")
-
-        return OpenAISettings(api_key=api_key, model=model)
-```
-
-Sources: [config.py:36-60]()
+Sources: [/src/slack_agent/agent.py:238](), [/src/slack_agent/config.py:55]()
 
 ## システムプロンプト
 
-### プロンプト内容
-
 システムプロンプトは、エージェントの動作を制御するための指示を含みます。
 
-```241:250:src/slack_agent/agent.py
+```241:250:repo/slack-agent/src/slack_agent/agent.py
         system_prompt = (
             "Slackの返信には簡潔に答えてください。"
             "必要に応じて MCP ツール（Semche の検索など）を利用してください。"
@@ -143,62 +191,97 @@ Sources: [config.py:36-60]()
         )
 ```
 
-Sources: [agent.py:241-250]()
+Sources: [/src/slack_agent/agent.py:241-250]()
+
+### プロンプトの主要な指示
+
+1. **簡潔な返信**: Slackの返信には簡潔に答える
+2. **ツール利用の判断**: 社内情報に関する質問では検索ツールを利用、公開一般や基礎的質問では直接回答
+3. **検索パラメータ**: `include_documents=True`, `max_content_length=None`を推奨
+4. **ファイルタイプ**: `実装内容`、`コード`、`JIRA`が指定可能
+5. **要約・引用**: 取得本文は要約・引用で必要部分のみ提示
+
+Sources: [/src/slack_agent/agent.py:241-250]()
 
 ## キャッシュメカニズム
 
-### グローバル変数
-
 エージェントグラフは、プロセス内で一度だけ生成され、キャッシュされます。
 
-```217:220:src/slack_agent/agent.py
+```217:221:repo/slack-agent/src/slack_agent/agent.py
 # --- Agent graph (async, once) ---
 _agent_lock = asyncio.Lock()
 _agent_graph: Any | None = None
 ```
 
-Sources: [agent.py:217-220]()
+```228:234:repo/slack-agent/src/slack_agent/agent.py
+    global _agent_graph
+    if _agent_graph is not None:
+        return _agent_graph
 
-### 二重チェックロッキング
-
-`async with _agent_lock:`を使用して、二重チェックロッキングパターンを実装しています。
-
-```229:234:src/slack_agent/agent.py
     async with _agent_lock:
         if _agent_graph is not None:
             return _agent_graph
-
-        settings = OpenAISettings.from_env()
 ```
 
-Sources: [agent.py:229-234]()
+Sources: [/src/slack_agent/agent.py:217-221](), [/src/slack_agent/agent.py:228-234]()
 
-## create_agent関数
+### キャッシュの利点
 
-### エージェントグラフの作成
+- **パフォーマンス**: エージェントグラフの生成は一度だけ実行されるため、後続の呼び出しは高速
+- **リソース効率**: MCPツールのロードも一度だけ実行されるため、リソースを効率的に使用
+- **一貫性**: 同じエージェントグラフが使用されるため、動作が一貫している
 
-`create_agent()`関数を使用して、エージェントグラフを作成します。
+Sources: [/src/slack_agent/agent.py:228-234]()
 
-```254:254:src/slack_agent/agent.py
-        graph: Any = create_agent(model=llm, tools=tools, system_prompt=system_prompt)
+## エージェントグラフの実行
+
+エージェントグラフの実行は、`invoke_agent()`関数で行われます。
+
+```260:298:repo/slack-agent/src/slack_agent/agent.py
+async def invoke_agent(question: str, history: list[dict[str, Any]] | None = None) -> str:
+    """Agents API 経由で質問を投げ、最終出力文字列を返します。
+
+    Parameters
+    - question: 現在のユーザーからの質問（メンション本文クリーニング済み）
+    - history: Slack conversations.replies で取得したメッセージ辞書の配列（任意）
+    """
+    graph = await get_agent_graph()
+    try:
+        # Slack履歴をLangChainのmessagesへ粗くマッピング
+        lc_messages: list[dict[str, str]] = []
+        if history:
+            for msg in history:
+                raw = str(msg.get("text", "")).strip()
+                text = clean_mention_text(raw) if raw else ""
+                if not text:
+                    continue
+                # bot_idがあればassistant扱い、なければuser扱い（簡易規則）
+                role = "assistant" if msg.get("bot_id") else "user"
+                lc_messages.append({"role": role, "content": text})
+
+        # 最後に今回の質問を追加（ユーザーメッセージ）
+        lc_messages.append({"role": "user", "content": question})
+
+        state = await graph.ainvoke({
+            "messages": lc_messages,
+        })
+        messages = state.get("messages", [])
+        answer_text = None
+        if messages:
+            last = messages[-1]
+            if isinstance(last, AIMessage):
+                answer_text = last.content
+            else:
+                answer_text = getattr(last, "content", None) or getattr(last, "text", None)
+        return str(answer_text) if answer_text is not None else ""
+    except Exception as e:  # noqa: BLE001
+        logger.error("Agent invocation failed: %s", e, exc_info=True)
+        raise
 ```
 
-Sources: [agent.py:254]()
-
-## ログ出力
-
-### 生成完了ログ
-
-エージェントグラフ生成完了時に、モデル名とツール数をログ出力します。
-
-```255:256:src/slack_agent/agent.py
-        logger.info("Agent graph created with model=%s (tools=%d)", settings.model, len(tools))
-        _agent_graph = graph
-```
-
-Sources: [agent.py:255-256]()
+Sources: [/src/slack_agent/agent.py:260-298]()
 
 ## まとめ
 
-`get_agent_graph()`関数は、LangChain Agents APIでcompiled agent graphを生成します。MCPツールは`load_mcp_tools_once()`関数で自動ロードされ、`ChatOpenAI`クラスでOpenAI APIと統合します。システムプロンプトでエージェントの動作を制御し、エージェントグラフはプロセス内で一度だけ生成され、キャッシュされます。二重チェックロッキングパターンを使用して、スレッドセーフにエージェントグラフを生成します。
+エージェントグラフは、LangChain Agents APIを使用して生成されます。MCPツールは自動ロードされ、OpenAI設定とシステムプロンプトが適用されます。エージェントグラフはキャッシュされ、効率的なリソース管理とパフォーマンスを実現しています。エージェントグラフの実行は、会話履歴を文脈として提供することで、より適切な応答を生成します。
 

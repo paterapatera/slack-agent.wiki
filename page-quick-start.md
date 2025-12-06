@@ -4,93 +4,99 @@
 The following files were used as context for generating this wiki page:
 
 - [/README.md](/README.md)
+- [/pyproject.toml](/pyproject.toml)
 - [/src/slack_agent/bot.py](/src/slack_agent/bot.py)
 - [/src/slack_agent/config.py](/src/slack_agent/config.py)
-- [/pyproject.toml](/pyproject.toml)
 - [/src/slack_agent/agent.py](/src/slack_agent/agent.py)
 </details>
 
 # クイックスタートガイド
 
-このガイドでは、Slack Agentプロジェクトのセットアップから実行までの最短手順を説明します。プロジェクトのセットアップ、環境変数の設定、Slack Appの設定、ボットの起動方法を順を追って説明します。
+このガイドでは、Slack Agentプロジェクトを最短でセットアップし、実行するまでの手順を説明します。プロジェクトのセットアップから実行まで、基本的な手順を順を追って説明します。
 
-関連ページ: [プロジェクト概要](page-introduction.md), [セットアップとインストール](page-setup-installation.md)
+関連ページ: [プロジェクト概要](page-introduction)、[セットアップとインストール](page-setup-installation)
 
-## 前提条件
+## 前提条件の確認
 
-プロジェクトを実行する前に、以下の前提条件を満たしている必要があります：
+プロジェクトを実行する前に、以下の前提条件を満たしていることを確認してください：
 
-- **Python 3.12以上**: Pythonの実行環境
-- **Slack App作成済み**: Botユーザーが有効化されている
-- **Socket Mode有効化**: Slack AppでSocket Modeが有効化されている
-- **Bot Token Scopes**: 以下のスコープが設定されている
-  - `app_mentions:read`
-  - `chat:write`
-  - `reactions:write`
+- Python 3.12以上がインストールされている
+- Slack Appが作成済みで、Botユーザーが有効化されている
+- Socket Modeが有効化されている
+- Bot Token Scopesが設定されている（`app_mentions:read`, `chat:write`, `reactions:write`）
 
-Sources: [README.md:5-10]()
+Sources: [/README.md:5-10]()
 
-## セットアップ手順
+## 依存関係のインストール
 
-### 1. 依存関係のインストール
-
-プロジェクト直下で`uv sync`コマンドを実行して依存関係をインストールします。`.venv`が自動作成されます。
+プロジェクトの依存関係は`uv`を使用してインストールします。
 
 ```bash
+# プロジェクト直下で依存を同期（.venv が自動作成されます）
 uv sync
 ```
 
-Sources: [README.md:16-19]()
+このコマンドを実行すると、`.venv`ディレクトリが自動作成され、必要な依存関係がインストールされます。
 
-### 2. 環境変数の設定
+Sources: [/README.md:12-19]()
 
-`.env.example`を`.env`にコピーし、必要な値を設定します。
+## 環境変数の設定
+
+環境変数は`.env`ファイルに設定します。`.env.example`を`.env`にコピーし、必要な値を設定してください。
 
 ```bash
 cp .env.example .env
+# .env を編集して以下を設定
 ```
 
-`.env`ファイルに以下の環境変数を設定します：
+### 必須環境変数
 
-```bash
-# Slack
-SLACK_BOT_TOKEN=xoxb-...
-SLACK_APP_TOKEN=xapp-...
+以下の環境変数は必須です：
 
-# OpenAI（gpt-5-nano）
-OPENAI_API_KEY=sk-...
-OPENAI_MODEL=gpt-5-nano  # 任意（デフォルト: gpt-5-nano）
+| 環境変数 | 説明 | 例 |
+|---------|------|-----|
+| `SLACK_BOT_TOKEN` | Botユーザートークン（xoxb-で始まる） | `xoxb-...` |
+| `SLACK_APP_TOKEN` | Appレベルトークン（xapp-で始まる、Socket Mode用） | `xapp-...` |
+| `OPENAI_API_KEY` | OpenAI APIキー | `sk-...` |
+| `MCP_SEMCHE_PATH` | Semcheリポジトリのルートディレクトリ | `/path/to/semche` |
 
-# MCP Semche
-MCP_SEMCHE_PATH=/path/to/semche
-MCP_SEMCHE_TIMEOUT=10  # 任意
-SEMCHE_CHROMA_DIR=/path/to/chroma  # 任意
+Sources: [/README.md:21-34](), [/src/slack_agent/config.py:14-33](), [/src/slack_agent/config.py:36-60](), [/src/slack_agent/agent.py:59-62]()
 
-# Slack履歴制限
-SLACK_HISTORY_LIMIT=10  # 任意（デフォルト: 10、1〜50に正規化）
-```
+### オプション環境変数
 
-Sources: [README.md:21-34](), [config.py:14-33](), [config.py:41-60]()
+以下の環境変数はオプションです：
 
-### 3. Slack App設定手順
+| 環境変数 | 説明 | デフォルト値 |
+|---------|------|------------|
+| `OPENAI_MODEL` | 使用するOpenAIモデル | `gpt-5-nano` |
+| `MCP_SEMCHE_TIMEOUT` | MCP接続・ツール取得のタイムアウト秒 | `10` |
+| `SEMCHE_CHROMA_DIR` | Semcheサーバプロセスへ引き渡すChroma DBディレクトリ | - |
+| `SLACK_HISTORY_LIMIT` | スレッド会話履歴の取得件数 | `10`（1〜50に正規化） |
 
-Slack APIで新規Appを作成し、以下の手順で設定します：
+Sources: [/README.md:87-94](), [/src/slack_agent/config.py:48-49](), [/src/slack_agent/agent.py:64](), [/src/slack_agent/handlers/message.py:149-154]()
 
-1. **Botユーザーを有効化**: Slack Appの設定でBotユーザーを有効化します
-2. **OAuth & Permissions**: 以下のスコープを追加します
+## Slack App設定手順
+
+Slack Appの設定は以下の手順で行います：
+
+1. Slack APIで新規Appを作成
+2. Botユーザーを有効化
+3. OAuth & Permissionsで以下のスコープを追加
    - `app_mentions:read`
    - `chat:write`
    - `reactions:write`
-3. **Socket Modeを有効化**: Socket Modeを有効化します
-4. **トークンの発行**: App Token（`xapp-...`）とBot Token（`xoxb-...`）を発行します
-5. **環境変数に設定**: `.env`ファイルにトークンを設定します
-6. **ワークスペースにインストール**: スコープ追加後は再インストールが必要です
+4. Socket Modeを有効化
+5. App Token（`xapp-...`）とBot Token（`xoxb-...`）を発行
+6. `.env`に下記を記載
+   - `SLACK_BOT_TOKEN=xoxb-...`
+   - `SLACK_APP_TOKEN=xapp-...`
+7. Appをワークスペースにインストール（スコープ追加後は再インストール）
 
-Sources: [README.md:36-49]()
+Sources: [/README.md:36-49]()
 
-## 実行方法
+## プロジェクトの実行
 
-エントリポイントは`slack_agent.bot:main`です。以下のコマンドでボットを起動します：
+環境変数の設定が完了したら、以下のコマンドでプロジェクトを実行します：
 
 ```bash
 # プロジェクト環境でコマンド実行
@@ -101,37 +107,55 @@ uv run -m slack_agent.bot
 
 起動後、SlackでBotにメンションしてメッセージを送ると、エージェントの応答がスレッドで返ります。
 
-Sources: [README.md:51-62](), [bot.py:21-33](), [pyproject.toml:20-21]()
+Sources: [/README.md:51-62](), [/src/slack_agent/bot.py:21-34]()
 
 ## 動作確認
 
-ボットが正常に起動したら、以下の手順で動作確認を行います：
+プロジェクトが正常に起動したことを確認するには、以下の手順を実行します：
 
-1. **SlackワークスペースでBotにメンション**: `@YourBot hello`のようにメンションします
-2. **リアクション確認**: メッセージに`:eyes:`リアクションが自動的に付与されます
-3. **応答確認**: スレッド内でエージェントの応答が返ってくることを確認します
+1. SlackワークスペースでBotにメンションを送信
+2. Botが:eyes:リアクションを付与することを確認（処理中であることを示す）
+3. スレッド内でBotの応答が返ってくることを確認
 
-Sources: [README.md:79-81]()
+Sources: [/src/slack_agent/handlers/message.py:113-137](), [/src/slack_agent/handlers/message.py:138-188]()
 
 ## トラブルシューティング
 
-### よくある問題
+### 環境変数エラー
 
-- **トークンエラー**: `SLACK_BOT_TOKEN`または`SLACK_APP_TOKEN`が正しく設定されているか確認してください
-- **スコープエラー**: Slack AppのOAuth & Permissionsで必要なスコープが設定されているか確認してください
-- **MCP接続エラー**: `MCP_SEMCHE_PATH`が正しく設定され、Semcheサーバースクリプトが存在するか確認してください
+環境変数が設定されていない場合、以下のエラーが発生します：
 
-Sources: [config.py:28-31](), [agent.py:60-79]()
+- `SLACK_BOT_TOKEN が設定されていません`
+- `SLACK_APP_TOKEN が設定されていません`
+- `OPENAI_API_KEY が設定されていません`
+- `MCP_SEMCHE_PATH が未設定`
+
+これらのエラーが発生した場合は、`.env`ファイルを確認し、必要な環境変数が設定されていることを確認してください。
+
+Sources: [/src/slack_agent/config.py:28-31](), [/src/slack_agent/config.py:57-58](), [/src/slack_agent/agent.py:61-62]()
+
+### MCP接続エラー
+
+MCP接続に失敗した場合、以下のエラーが発生する可能性があります：
+
+- `MCP_SEMCHE_PATH はディレクトリを指定してください`
+- `MCP サーバースクリプトが見つかりません`
+- `langchain_mcp_adapters が未導入のため MCP ツールの自動ロードに失敗しました`
+- `MCP ツールの自動ロードに失敗しました`
+
+これらのエラーが発生した場合は、`MCP_SEMCHE_PATH`が正しいディレクトリを指していること、および`src/semche/mcp_server.py`が存在することを確認してください。
+
+Sources: [/src/slack_agent/agent.py:72-79](), [/src/slack_agent/agent.py:53-57](), [/src/slack_agent/agent.py:204-208]()
 
 ## 次のステップ
 
-セットアップが完了したら、以下のページを参照して詳細な機能や設定方法を確認してください：
+セットアップが完了したら、以下のページを参照して詳細な情報を確認してください：
 
-- [セットアップとインストール](page-setup-installation.md): より詳細なセットアップ手順
-- [環境変数設定](page-environment-config.md): 環境変数の詳細な設定方法
-- [ボットの実行](page-running-bot.md): 実行方法とログ設定の詳細
+- [セットアップとインストール](page-setup-installation): より詳細なセットアップ手順
+- [環境変数設定](page-environment-config): 環境変数の詳細な設定方法
+- [アーキテクチャ概要](page-architecture-overview): システムアーキテクチャの詳細
 
 ## まとめ
 
-Slack Agentのクイックスタートは、`uv sync`で依存関係をインストールし、`.env`ファイルに環境変数を設定し、`uv run slack-agent`でボットを起動するだけで完了します。Slack Appの設定で必要なスコープとSocket Modeを有効化することが重要です。
+このクイックスタートガイドでは、Slack Agentプロジェクトを最短でセットアップし、実行するまでの手順を説明しました。`uv sync`で依存関係をインストールし、`.env`ファイルに必要な環境変数を設定し、`uv run slack-agent`でプロジェクトを実行することで、Slackワークスペース内でAIエージェントを活用した対話型ボットを利用できます。
 

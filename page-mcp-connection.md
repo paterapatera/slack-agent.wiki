@@ -4,25 +4,23 @@
 The following files were used as context for generating this wiki page:
 
 - [/src/slack_agent/agent.py](/src/slack_agent/agent.py)
-- [/README.md](/README.md)
 - [/src/slack_agent/config.py](/src/slack_agent/config.py)
 - [/src/slack_agent/handlers/message.py](/src/slack_agent/handlers/message.py)
-- [/src/slack_agent/mcp/semche.py](/src/slack_agent/mcp/semche.py)
+- [/src/slack_agent/bot.py](/src/slack_agent/bot.py)
+- [/src/slack_agent/text.py](/src/slack_agent/text.py)
 </details>
 
 # MCP接続管理
 
-MCPConnectionManager、永続セッション、シングルトンパターン、エラーハンドリング、リソースクリーンアップなどの接続管理の詳細を説明します。
+MCP接続管理は、`MCPConnectionManager`クラスで実装されます。このクラスは、永続MCPセッションをプロセス内で1回だけ開始・保持するシングルトンです。stdio接続とClientSessionを手動でオープンし、プロセス終了時に自動クローズします。
 
-関連ページ: [MCP統合とSemche検索](page-mcp-integration.md), [エージェントグラフ生成](page-agent-graph.md)
+関連ページ: [MCP統合とSemche検索](page-mcp-integration)、[エージェントグラフ生成](page-agent-graph)
 
-## MCPConnectionManager
+## MCPConnectionManagerクラス
 
-### シングルトンパターン
+`MCPConnectionManager`は、永続MCPセッションを管理するシングルトンクラスです。
 
-`MCPConnectionManager`クラスは、永続MCPセッションをプロセス内で1回だけ開始・保持するシングルトンです。
-
-```26:42:src/slack_agent/agent.py
+```26:42:repo/slack-agent/src/slack_agent/agent.py
 class MCPConnectionManager:
     """永続 MCP セッションをプロセス内で 1 回だけ開始・保持するシングルトン。
 
@@ -41,25 +39,13 @@ class MCPConnectionManager:
         self._tools: list[Any] | None = None
 ```
 
-Sources: [agent.py:26-42]()
+Sources: [/src/slack_agent/agent.py:26-42]()
 
-### シングルトンインスタンス
+## セッション開始
 
-モジュールレベルで`_mcp_manager`インスタンスを作成します。
+セッション開始は、`ensure_started()`メソッドで行われます。このメソッドは、既に開始されている場合は何もせず、未開始の場合のみセッションを開始します。
 
-```144:144:src/slack_agent/agent.py
-_mcp_manager = MCPConnectionManager()
-```
-
-Sources: [agent.py:144]()
-
-## 永続セッション
-
-### ensure_startedメソッド
-
-`ensure_started()`メソッドは、セッションが未開始の場合にセッションを開始します。
-
-```43:103:src/slack_agent/agent.py
+```43:103:repo/slack-agent/src/slack_agent/agent.py
     async def ensure_started(self) -> None:
         if self._started:
             return
@@ -123,35 +109,86 @@ Sources: [agent.py:144]()
                 raise
 ```
 
-Sources: [agent.py:43-103]()
+Sources: [/src/slack_agent/agent.py:43-103]()
 
-### 手動コンテキストマネージャー管理
+### セッション開始の処理フロー
 
-`stdio_client`と`ClientSession`を手動で`__aenter__`し、`__aexit__`はプロセス終了時に実行します。
+```mermaid
+sequenceDiagram
+    participant Caller as Caller
+    participant Manager as MCPConnectionManager
+    participant Stdio as stdio_client
+    participant Session as ClientSession
+    participant Server as Semche MCP Server
 
-Sources: [agent.py:29-30]()
+    Caller->>Manager: ensure_started()
+    alt Already started
+        Manager-->>Caller: return (no-op)
+    else Not started
+        Manager->>Manager: check langchain_mcp_adapters
+        Manager->>Manager: validate MCP_SEMCHE_PATH
+        Manager->>Stdio: stdio_client(params)
+        Stdio->>Server: start server process
+        Stdio-->>Manager: (read, write)
+        Manager->>Session: ClientSession(read, write)
+        Manager->>Session: __aenter__()
+        Session-->>Manager: session
+        Manager->>Session: initialize()
+        Session->>Server: initialize
+        Server-->>Session: initialized
+        Session-->>Manager: done
+        Manager->>Manager: _started = True
+        Manager-->>Caller: done
+    end
+```
+
+Sources: [/src/slack_agent/agent.py:43-103]()
+
+## シングルトンパターン
+
+`MCPConnectionManager`は、モジュールレベルでシングルトンインスタンスとして管理されます。
+
+```144:144:repo/slack-agent/src/slack_agent/agent.py
+_mcp_manager = MCPConnectionManager()
+```
+
+Sources: [/src/slack_agent/agent.py:144]()
+
+### 二重チェックロッキング
+
+セッション開始時は、二重チェックロッキングパターンを使用して、複数の同時呼び出しを防ぎます。
+
+```44:48:repo/slack-agent/src/slack_agent/agent.py
+        if self._started:
+            return
+        async with self._lock:
+            if self._started:
+                return
+```
+
+Sources: [/src/slack_agent/agent.py:44-48]()
 
 ## エラーハンドリング
 
-### 初期化失敗時のクリーンアップ
+セッション開始時のエラーハンドリングは以下の通りです：
 
-初期化途中で失敗してもリソースがクリーンアップされます。
+### エラー条件と処理
 
-```99:103:src/slack_agent/agent.py
-            except Exception:
-                # 途中まで開いた場合はクリーンアップを試みる
-                await self._safe_close()
-                self._started = False
-                raise
-```
+| エラー条件 | 例外 | 処理 |
+|----------|------|------|
+| `langchain_mcp_adapters`未導入 | RuntimeError | エラーログを出力し、例外を送出 |
+| `MCP_SEMCHE_PATH`未設定 | RuntimeError | 例外を送出 |
+| `MCP_SEMCHE_PATH`がディレクトリでない | RuntimeError | 例外を送出 |
+| サーバスクリプト不存在 | RuntimeError | 例外を送出 |
+| セッション初期化失敗 | Exception | クリーンアップを実行し、例外を送出 |
 
-Sources: [agent.py:99-103]()
+Sources: [/src/slack_agent/agent.py:50-57](), [/src/slack_agent/agent.py:61-62](), [/src/slack_agent/agent.py:72-79](), [/src/slack_agent/agent.py:99-103]()
 
-### _safe_closeメソッド
+### クリーンアップ処理
 
-`_safe_close()`メソッドは、セッションとstdio接続を安全にクローズします。
+初期化途中で失敗した場合、`_safe_close()`メソッドでリソースをクリーンアップします。
 
-```105:122:src/slack_agent/agent.py
+```105:122:repo/slack-agent/src/slack_agent/agent.py
     async def _safe_close(self) -> None:
         try:
             if self._session_cm is not None:
@@ -171,31 +208,13 @@ Sources: [agent.py:99-103]()
             self._stdio_cm = None
 ```
 
-Sources: [agent.py:105-122]()
+Sources: [/src/slack_agent/agent.py:105-122]()
 
 ## リソースクリーンアップ
 
-### closeメソッド
+MCP接続は、プロセス終了時に`atexit`で自動的にクローズされます。
 
-`close()`メソッドは、セッションをクローズし、キャッシュをクリアします。
-
-```123:130:src/slack_agent/agent.py
-    async def close(self) -> None:
-        await self._safe_close()
-        self._tools = None
-        self._started = False
-        # モジュールキャッシュもクリアして再初期化を許可
-        global _cached_tools
-        _cached_tools = None
-```
-
-Sources: [agent.py:123-130]()
-
-### atexit登録
-
-プロセス終了時に`atexit`でクリーンにクローズします。
-
-```147:163:src/slack_agent/agent.py
+```147:163:repo/slack-agent/src/slack_agent/agent.py
 def _register_atexit_close() -> None:
     def _close_sync() -> None:
         try:
@@ -215,15 +234,43 @@ def _register_atexit_close() -> None:
 _register_atexit_close()
 ```
 
-Sources: [agent.py:147-163]()
+Sources: [/src/slack_agent/agent.py:147-163]()
 
-## ツール管理
+### 手動クローズ
 
-### set_tools/get_toolsメソッド
+`close()`メソッドで手動クローズも可能です。クローズ後は、キャッシュもクリアされ、再初期化が可能になります。
 
-`set_tools()`メソッドと`get_tools()`メソッドでツールを管理します。
+```123:129:repo/slack-agent/src/slack_agent/agent.py
+    async def close(self) -> None:
+        await self._safe_close()
+        self._tools = None
+        self._started = False
+        # モジュールキャッシュもクリアして再初期化を許可
+        global _cached_tools
+        _cached_tools = None
+```
 
-```135:141:src/slack_agent/agent.py
+Sources: [/src/slack_agent/agent.py:123-129]()
+
+## セッションとツールの管理
+
+### セッション取得
+
+現在のセッションは、`session`プロパティで取得できます。
+
+```131:133:repo/slack-agent/src/slack_agent/agent.py
+    @property
+    def session(self) -> ClientSession | None:
+        return self._session
+```
+
+Sources: [/src/slack_agent/agent.py:131-133]()
+
+### ツールの設定と取得
+
+ツールは、`set_tools()`メソッドで設定し、`get_tools()`メソッドで取得できます。
+
+```135:141:repo/slack-agent/src/slack_agent/agent.py
     def set_tools(self, tools: list[Any]) -> None:
         self._tools = tools
 
@@ -233,23 +280,20 @@ Sources: [agent.py:147-163]()
         return self._tools
 ```
 
-Sources: [agent.py:135-141]()
+Sources: [/src/slack_agent/agent.py:135-141]()
 
-## セッションアクセス
+## タイムアウト設定
 
-### sessionプロパティ
+セッション初期化のタイムアウトは、環境変数`MCP_SEMCHE_TIMEOUT`で設定できます（デフォルト10秒、最小1秒）。
 
-`session`プロパティで現在のセッションにアクセスできます。
-
-```131:133:src/slack_agent/agent.py
-    @property
-    def session(self) -> ClientSession | None:
-        return self._session
+```64:65:repo/slack-agent/src/slack_agent/agent.py
+            timeout = int(os.getenv("MCP_SEMCHE_TIMEOUT", 10))
+            safe_timeout = max(1, timeout)
 ```
 
-Sources: [agent.py:131-133]()
+Sources: [/src/slack_agent/agent.py:64-65]()
 
 ## まとめ
 
-`MCPConnectionManager`は、永続MCPセッションをプロセス内で1回だけ開始・保持するシングルトンです。`ensure_started()`メソッドでセッションを開始し、`close()`メソッドでセッションをクローズします。初期化失敗時は`_safe_close()`メソッドでリソースをクリーンアップし、プロセス終了時は`atexit`で自動的にクローズします。ツールは`set_tools()`と`get_tools()`メソッドで管理されます。
+MCP接続管理は、`MCPConnectionManager`クラスで実装されます。このクラスは、永続MCPセッションをプロセス内で1回だけ開始・保持するシングルトンです。stdio接続とClientSessionを手動でオープンし、プロセス終了時に自動クローズします。二重チェックロッキングパターンにより、複数の同時呼び出しを防ぎ、エラーハンドリングとリソースクリーンアップにより、堅牢な接続管理を実現しています。
 
