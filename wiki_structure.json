@@ -1,0 +1,198 @@
+{
+  "title": "Slack Agent Wiki",
+  "description": "Slack Bot スケルトン。LangChain エージェント（OpenAI gpt-5-nano）を使用し、MCP経由でSemche検索ツールを自動ロードして応答を生成するSlackボットの包括的なドキュメント。",
+  "project_root": "repo/slack-agent",
+  "sections": [
+    {
+      "id": "section-overview",
+      "title": "概要",
+      "pages": ["page-introduction", "page-quick-start"],
+      "subsections": []
+    },
+    {
+      "id": "section-architecture",
+      "title": "システムアーキテクチャ",
+      "pages": ["page-architecture-overview", "page-component-relationships", "page-data-flow"],
+      "subsections": []
+    },
+    {
+      "id": "section-core-features",
+      "title": "コア機能",
+      "pages": ["page-slack-integration", "page-agent-system", "page-mcp-integration", "page-thread-handling"],
+      "subsections": []
+    },
+    {
+      "id": "section-backend",
+      "title": "バックエンドシステム",
+      "pages": ["page-mcp-connection", "page-agent-graph", "page-message-handling"],
+      "subsections": []
+    },
+    {
+      "id": "section-deployment",
+      "title": "デプロイメント・インフラ",
+      "pages": ["page-setup-installation", "page-environment-config", "page-running-bot"],
+      "subsections": []
+    },
+    {
+      "id": "section-extensibility",
+      "title": "拡張性とカスタマイズ",
+      "pages": ["page-customization", "page-testing"],
+      "subsections": []
+    }
+  ],
+  "pages": [
+    {
+      "id": "page-introduction",
+      "title": "プロジェクト概要",
+      "description": "Slack Agentプロジェクトの目的、主要機能、技術スタックの概要を説明します。",
+      "importance": "high",
+      "relevant_files": ["repo/slack-agent/README.md", "repo/slack-agent/pyproject.toml", "repo/slack-agent/AGENTS.md"],
+      "related_pages": ["page-quick-start", "page-architecture-overview"],
+      "parent_section": "section-overview"
+    },
+    {
+      "id": "page-quick-start",
+      "title": "クイックスタートガイド",
+      "description": "プロジェクトのセットアップから実行までの最短手順を説明します。",
+      "importance": "high",
+      "relevant_files": ["repo/slack-agent/README.md", "repo/slack-agent/pyproject.toml"],
+      "related_pages": ["page-introduction", "page-setup-installation"],
+      "parent_section": "section-overview"
+    },
+    {
+      "id": "page-architecture-overview",
+      "title": "アーキテクチャ概要",
+      "description": "システム全体のアーキテクチャ、主要コンポーネント、技術選択の理由を説明します。",
+      "importance": "high",
+      "relevant_files": ["repo/slack-agent/src/slack_agent/bot.py", "repo/slack-agent/src/slack_agent/agent.py", "repo/slack-agent/src/slack_agent/config.py", "repo/slack-agent/src/slack_agent/handlers/message.py"],
+      "related_pages": ["page-component-relationships", "page-data-flow", "page-agent-system"],
+      "parent_section": "section-architecture"
+    },
+    {
+      "id": "page-component-relationships",
+      "title": "コンポーネント関係図",
+      "description": "Slack Bot、Agent、MCP接続、メッセージハンドラーなどのコンポーネント間の関係と相互作用を図解します。",
+      "importance": "high",
+      "relevant_files": ["repo/slack-agent/src/slack_agent/bot.py", "repo/slack-agent/src/slack_agent/agent.py", "repo/slack-agent/src/slack_agent/handlers/message.py", "repo/slack-agent/src/slack_agent/mcp/semche.py"],
+      "related_pages": ["page-architecture-overview", "page-data-flow"],
+      "parent_section": "section-architecture"
+    },
+    {
+      "id": "page-data-flow",
+      "title": "データフロー",
+      "description": "Slackメッセージ受信からエージェント応答生成、返信までのデータフローと処理ステップを説明します。",
+      "importance": "high",
+      "relevant_files": ["repo/slack-agent/src/slack_agent/handlers/message.py", "repo/slack-agent/src/slack_agent/agent.py", "repo/slack-agent/src/slack_agent/text.py"],
+      "related_pages": ["page-architecture-overview", "page-message-handling"],
+      "parent_section": "section-architecture"
+    },
+    {
+      "id": "page-slack-integration",
+      "title": "Slack統合",
+      "description": "Slack Bolt、Socket Mode、イベントハンドリング、リアクション機能などのSlack統合の詳細を説明します。",
+      "importance": "high",
+      "relevant_files": ["repo/slack-agent/src/slack_agent/bot.py", "repo/slack-agent/src/slack_agent/handlers/message.py"],
+      "related_pages": ["page-thread-handling", "page-message-handling"],
+      "parent_section": "section-core-features"
+    },
+    {
+      "id": "page-agent-system",
+      "title": "エージェントシステム",
+      "description": "LangChain Agents API、OpenAI統合、システムプロンプト、ツール利用ポリシーなどのエージェントシステムの詳細を説明します。",
+      "importance": "high",
+      "relevant_files": ["repo/slack-agent/src/slack_agent/agent.py", "repo/slack-agent/README.md"],
+      "related_pages": ["page-mcp-integration", "page-agent-graph"],
+      "parent_section": "section-core-features"
+    },
+    {
+      "id": "page-mcp-integration",
+      "title": "MCP統合とSemche検索",
+      "description": "Model Context Protocol（MCP）経由のSemche検索ツール自動ロード、接続管理、ツール利用ポリシーの詳細を説明します。",
+      "importance": "high",
+      "relevant_files": ["repo/slack-agent/src/slack_agent/agent.py", "repo/slack-agent/src/slack_agent/mcp/semche.py", "repo/slack-agent/README.md"],
+      "related_pages": ["page-agent-system", "page-mcp-connection"],
+      "parent_section": "section-core-features"
+    },
+    {
+      "id": "page-thread-handling",
+      "title": "スレッド処理と会話履歴",
+      "description": "スレッド返信仕様、会話履歴の取得と管理、メンション整形、履歴件数の制御などの詳細を説明します。",
+      "importance": "medium",
+      "relevant_files": ["repo/slack-agent/src/slack_agent/handlers/message.py", "repo/slack-agent/src/slack_agent/text.py", "repo/slack-agent/README.md"],
+      "related_pages": ["page-slack-integration", "page-message-handling"],
+      "parent_section": "section-core-features"
+    },
+    {
+      "id": "page-mcp-connection",
+      "title": "MCP接続管理",
+      "description": "MCPConnectionManager、永続セッション、シングルトンパターン、エラーハンドリング、リソースクリーンアップなどの接続管理の詳細を説明します。",
+      "importance": "medium",
+      "relevant_files": ["repo/slack-agent/src/slack_agent/agent.py", "repo/slack-agent/src/slack_agent/mcp/semche.py"],
+      "related_pages": ["page-mcp-integration", "page-agent-graph"],
+      "parent_section": "section-backend"
+    },
+    {
+      "id": "page-agent-graph",
+      "title": "エージェントグラフ生成",
+      "description": "LangChain Agents APIでのエージェントグラフ生成、ツールロード、LLM設定、キャッシュメカニズムの詳細を説明します。",
+      "importance": "medium",
+      "relevant_files": ["repo/slack-agent/src/slack_agent/agent.py"],
+      "related_pages": ["page-agent-system", "page-mcp-connection"],
+      "parent_section": "section-backend"
+    },
+    {
+      "id": "page-message-handling",
+      "title": "メッセージ処理フロー",
+      "description": "app_mentionイベント処理、背景イベントループ、非同期実行、エラーハンドリング、リアクション付与などのメッセージ処理の詳細を説明します。",
+      "importance": "medium",
+      "relevant_files": ["repo/slack-agent/src/slack_agent/handlers/message.py", "repo/slack-agent/src/slack_agent/text.py"],
+      "related_pages": ["page-slack-integration", "page-thread-handling", "page-data-flow"],
+      "parent_section": "section-backend"
+    },
+    {
+      "id": "page-setup-installation",
+      "title": "セットアップとインストール",
+      "description": "依存関係のインストール、uvの使用方法、開発環境の準備、Slack App設定手順などのセットアップ詳細を説明します。",
+      "importance": "high",
+      "relevant_files": ["repo/slack-agent/README.md", "repo/slack-agent/pyproject.toml"],
+      "related_pages": ["page-quick-start", "page-environment-config"],
+      "parent_section": "section-deployment"
+    },
+    {
+      "id": "page-environment-config",
+      "title": "環境変数設定",
+      "description": "Slack Bot Token、App Token、OpenAI API Key、MCP設定、履歴制限などの環境変数の詳細な設定方法を説明します。",
+      "importance": "high",
+      "relevant_files": ["repo/slack-agent/README.md", "repo/slack-agent/src/slack_agent/config.py"],
+      "related_pages": ["page-setup-installation", "page-running-bot"],
+      "parent_section": "section-deployment"
+    },
+    {
+      "id": "page-running-bot",
+      "title": "ボットの実行",
+      "description": "エントリポイント、実行方法、Socket Mode起動、ログ設定、予算管理などの実行に関する詳細を説明します。",
+      "importance": "high",
+      "relevant_files": ["repo/slack-agent/src/slack_agent/bot.py", "repo/slack-agent/README.md", "repo/slack-agent/pyproject.toml"],
+      "related_pages": ["page-setup-installation", "page-environment-config"],
+      "parent_section": "section-deployment"
+    },
+    {
+      "id": "page-customization",
+      "title": "カスタマイズと拡張",
+      "description": "システムプロンプトの変更、ツール追加、ハンドラー拡張、設定のカスタマイズ方法などの拡張性に関する説明を提供します。",
+      "importance": "low",
+      "relevant_files": ["repo/slack-agent/src/slack_agent/agent.py", "repo/slack-agent/src/slack_agent/config.py", "repo/slack-agent/AGENTS.md"],
+      "related_pages": ["page-agent-system", "page-testing"],
+      "parent_section": "section-extensibility"
+    },
+    {
+      "id": "page-testing",
+      "title": "テストと静的解析",
+      "description": "pytestテスト、ruff lint、mypy型チェック、テスト構造、開発ツールの使用方法などのテストと品質管理を説明します。",
+      "importance": "medium",
+      "relevant_files": ["repo/slack-agent/tests/", "repo/slack-agent/pyproject.toml", "repo/slack-agent/README.md", "repo/slack-agent/CODE_REVIEW_GUIDE.md"],
+      "related_pages": ["page-customization"],
+      "parent_section": "section-extensibility"
+    }
+  ]
+}
